@@ -11,7 +11,7 @@
     <span class="result-count" id="result-count">Loading…</span>
     <button id="btn-select-all-page" class="btn btn-ghost btn-sm" title="Select all cards on this page">Select all on page</button>
     <button id="btn-select-all-filter" class="btn btn-ghost btn-sm" title="Select all cards matching the current filter (all pages)">Select all matching filter</button>
-    <button id="btn-bulk-edit" class="btn btn-primary btn-sm hidden" title="Move the selected cards to a storage box, or change their condition or finish">✏️ Edit selected</button>
+    <button id="btn-bulk-edit" class="btn btn-primary btn-sm hidden" title="Move the selected cards to a storage box, or change their finish">✏️ Edit selected</button>
     <button id="btn-bulk-deck" class="btn btn-ghost btn-sm hidden" title="Add the selected cards to a deck">🗂️ Add to deck</button>
     <button id="btn-bulk-remove" class="btn btn-danger btn-sm hidden">🗑️ Remove selected (<span id="bulk-remove-count">0</span>)</button>
     <button id="btn-bulk-clear" class="btn btn-ghost btn-sm hidden">Clear</button>
@@ -118,8 +118,8 @@
           <th style="width: 58px;" class="text-center col-foil-th">Foil</th>
           <th class="col-storage-th">Storage</th>
           <th>Decks / SORTING Pool</th>
-          <th style="width: 84px;" class="text-right sortable-th" data-sort="price" title="Sort by price (USD)">Price (USD)<span class="sort-indicator"></span></th>
-          <th style="width: 88px;" class="text-right sortable-th" data-sort="price" title="Sort by price (CAD)">Price (CAD)<span class="sort-indicator"></span></th>
+          <th style="width: 84px;" class="text-right sortable-th" data-sort="price" title="Sort by price (Lightly Played, USD)">Price (USD)<span class="sort-indicator"></span></th>
+          <th style="width: 88px;" class="text-right sortable-th" data-sort="price" title="Sort by price (Lightly Played, CAD)">Price (CAD)<span class="sort-indicator"></span></th>
         </tr>
       </thead>
       <tbody id="card-table-body"></tbody>
@@ -147,13 +147,13 @@
   </div>
 </div>
 
-<!-- Bulk edit: storage / condition / finish for the selected printings -->
+<!-- Bulk edit: storage / finish for the selected printings -->
 <div id="bulk-edit-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
   <div class="modal-box" style="max-width:720px;">
     <button class="modal-close" id="bulk-edit-close" aria-label="Close">✕</button>
     <div style="padding:1.5rem;">
       <h3 style="margin-top:0; color:#fff; font-size:1.2rem; margin-bottom:0.5rem;">✏️ Edit selected cards</h3>
-      <p class="form-hint">Fields left on “Keep” are not changed. Untick any printing you don't want to change. Copies that end up identical (same printing, finish, condition and box) are merged into one row.</p>
+      <p class="form-hint">Fields left on “Keep” are not changed. Untick any printing you don't want to change. Copies that end up identical (same printing, finish and box) are merged into one row.</p>
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:0.75rem; margin-bottom:1rem;">
         <label style="display:flex; flex-direction:column; gap:0.3rem;">
           <span class="form-label">Storage location</span>
@@ -164,17 +164,6 @@
           </select>
           <input type="text" id="bulk-edit-storage" class="filter-input hidden" list="bulk-edit-storage-list" placeholder="e.g. Box 2" autocomplete="off" />
           <datalist id="bulk-edit-storage-list"></datalist>
-        </label>
-        <label style="display:flex; flex-direction:column; gap:0.3rem;">
-          <span class="form-label">Condition</span>
-          <select id="bulk-edit-condition" class="filter-select">
-            <option value="">Keep</option>
-            <option value="NM">NM</option>
-            <option value="LP">LP</option>
-            <option value="MP">MP</option>
-            <option value="HP">HP</option>
-            <option value="DMG">DMG</option>
-          </select>
         </label>
         <label style="display:flex; flex-direction:column; gap:0.3rem;">
           <span class="form-label">Finish</span>

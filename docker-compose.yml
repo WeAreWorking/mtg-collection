@@ -17,3 +17,5 @@ services:
     environment:
       # Set a long random value in .env - never commit the real value.
       - SECRET_KEY=${SECRET_KEY:-change-me-to-something-random}
+      # Cards are valued as Lightly Played: this share of the near-mint price.
+      - LP_PRICE_FACTOR=${LP_PRICE_FACTOR:-0.85}

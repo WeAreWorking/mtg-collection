@@ -6,13 +6,29 @@ Prices come from Scryfall and are cached on each ``Card`` row:
 - ``price_usd`` / ``price_usd_foil``: TCGplayer market price in USD
 - ``price_market3``: MTGO price in tickets (tix), as listed by Cardhoarder
 
+Every copy is valued as Lightly Played: the stored near-mint prices are
+multiplied by ``LP_PRICE_FACTOR`` (default 0.85, override with the
+``LP_PRICE_FACTOR`` environment variable) wherever a price is shown or totalled.
+
 CAD values are derived from the USD price with a live USD→CAD exchange rate
 (open.er-api.com, falling back to frankfurter.app, then to a fixed default),
 cached in memory for an hour.
 """
 import json
+import os
 import time
 import urllib.request
+
+
+def _lp_factor() -> float:
+    try:
+        value = float(os.environ.get('LP_PRICE_FACTOR', '0.85'))
+    except ValueError:
+        return 0.85
+    return value if 0 < value <= 1 else 0.85
+
+
+LP_PRICE_FACTOR = _lp_factor()
 
 DEFAULT_USD_CAD_RATE = 1.40
 RATE_TTL_SECONDS = 3600
@@ -47,8 +63,8 @@ def get_usd_to_cad_rate() -> float:
     return _RATE_CACHE['rate']
 
 
-def active_usd_price(card) -> float | None:
-    """USD price for the copy's finish, falling back to the other finish."""
+def nm_usd_price(card) -> float | None:
+    """Near-mint USD price for the copy's finish, falling back to the other finish."""
     usd = getattr(card, 'price_usd', None)
     foil_usd = getattr(card, 'price_usd_foil', None)
     if getattr(card, 'foil', False):
@@ -56,15 +72,26 @@ def active_usd_price(card) -> float | None:
     return usd if usd is not None else foil_usd
 
 
+def lp_price(nm_price: float | None) -> float | None:
+    """Lightly Played value of a near-mint price."""
+    return nm_price * LP_PRICE_FACTOR if nm_price is not None else None
+
+
+def active_usd_price(card) -> float | None:
+    """Lightly Played USD value of one copy (the price used everywhere in the app)."""
+    return lp_price(nm_usd_price(card))
+
+
 def _money(value, prefix):
     return f'{prefix}{value:,.2f}' if value is not None else '—'
 
 
 def calculate_card_market_prices(card, rate: float = None) -> dict:
-    """Price summary for one card row: TCGplayer in USD and CAD, MTGO in tix."""
+    """Price summary for one card row: TCGplayer (LP) in USD and CAD, MTGO in tix."""
     if rate is None:
         rate = get_usd_to_cad_rate()
 
+    nm = nm_usd_price(card)
     usd = active_usd_price(card)
     usd = round(usd, 2) if usd is not None else None
     cad = round(usd * rate, 2) if usd is not None else None
@@ -72,10 +99,12 @@ def calculate_card_market_prices(card, rate: float = None) -> dict:
 
     return {
         'rate_usd_cad': rate,
+        'lp_factor': LP_PRICE_FACTOR,
         'foil': bool(getattr(card, 'foil', False)),
         'tcgplayer': {
-            'name': 'TCGplayer (market)',
+            'name': 'TCGplayer (LP)',
             'usd': usd,
+            'nm_usd': round(nm, 2) if nm is not None else None,
             'cad': cad,
             'usd_fmt': _money(usd, '$'),
             'cad_fmt': _money(cad, 'C$'),

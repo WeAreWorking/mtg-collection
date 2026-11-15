@@ -135,20 +135,9 @@ _CSV_COLUMNS = {
     'collector_number': ('collector number', 'collector no', 'collector #', 'card number', 'number', 'cn'),
     'scryfall_id': ('scryfall id', 'scryfallid'),
     'foil': ('foil', 'finish', 'printing', 'is foil'),
-    'condition': ('condition',),
     'purchase_price': ('purchase price', 'price bought', 'acquired price'),
     'storage': ('binder name', 'binder', 'folder name', 'folder', 'location', 'storage location', 'storage'),
 }
-
-_CONDITIONS = {
-    'nm': 'NM', 'near mint': 'NM', 'mint': 'NM', 'm': 'NM',
-    'lp': 'LP', 'lightly played': 'LP', 'light played': 'LP', 'excellent': 'LP', 'ex': 'LP',
-    'sp': 'LP', 'slightly played': 'LP', 'good': 'MP', 'gd': 'MP',
-    'mp': 'MP', 'moderately played': 'MP', 'played': 'MP', 'pl': 'MP',
-    'hp': 'HP', 'heavily played': 'HP', 'poor': 'DMG', 'po': 'DMG',
-    'dmg': 'DMG', 'damaged': 'DMG',
-}
-
 
 def _norm_header(value: str) -> str:
     return re.sub(r'\s+', ' ', re.sub(r'[_\-]', ' ', (value or '').strip().lower().lstrip('﻿'))).strip()
@@ -185,16 +174,11 @@ def _csv_foil(value: str) -> bool:
     return v in ('foil', 'etched', 'true', 'yes', 'y', '1', 'f', 'e') or 'foil' in v and 'non' not in v and 'normal' not in v
 
 
-def _csv_condition(value: str) -> str:
-    v = re.sub(r'[_\-]', ' ', (value or '').strip().lower())
-    return _CONDITIONS.get(v, 'NM')
-
-
 def parse_collection_csv(text: str) -> tuple[list[dict], list[str]]:
     """Parse a collection CSV export into card entries plus row errors.
 
     Entries have ``quantity, name, set_code, collector_number, scryfall_id,
-    foil, condition, purchase_price, storage``.
+    foil, purchase_price, storage``. Condition columns are ignored.
     """
     text = (text or '').lstrip('﻿')
     first = next((line for line in text.splitlines() if line.strip()), '')
@@ -245,7 +229,6 @@ def parse_collection_csv(text: str) -> tuple[list[dict], list[str]]:
             'collector_number': (cell('collector_number') or None) if set_code else None,
             'scryfall_id': scryfall_id,
             'foil': _csv_foil(cell('foil')),
-            'condition': _csv_condition(cell('condition')),
             'purchase_price': purchase_price,
             'storage': cell('storage') or None,
         })
@@ -448,11 +431,11 @@ def import_collection(
     """Import a card list or collection CSV into the collection.
 
     CSV exports are detected by their header row (:func:`looks_like_csv`);
-    their condition, purchase price and binder/location columns are kept. A
-    row's own binder/location wins over ``default_storage``.
+    their purchase price and binder/location columns are kept (condition is
+    ignored). A row's own binder/location wins over ``default_storage``.
 
-    Copies are merged into an existing row only when printing, finish,
-    condition and storage location all match.
+    Copies are merged into an existing row when printing, finish and storage
+    location match.
     """
     default_storage = (default_storage or '').strip() or None
     errors = []
@@ -468,12 +451,12 @@ def import_collection(
     card_map = scryfall.lookup_cards_bulk(parsed_lines)
 
     # Existing rows by merge key, loaded once instead of one query per line
-    def _key(sid, foil, condition, storage):
-        return (sid, bool(foil), condition or 'NM', storage or None)
+    def _key(sid, foil, storage):
+        return (sid, bool(foil), storage or None)
 
     existing_rows = {}
     for row in Card.query.filter(Card.scryfall_id.isnot(None)).all():
-        existing_rows.setdefault(_key(row.scryfall_id, row.foil, row.condition, row.storage_location), row)
+        existing_rows.setdefault(_key(row.scryfall_id, row.foil, row.storage_location), row)
 
     imported = 0
     skipped = len(errors)
@@ -492,10 +475,9 @@ def import_collection(
             continue
 
         foil = bool(entry.get('foil', False))
-        condition = entry.get('condition') or 'NM'
         storage = entry.get('storage') or default_storage
         scryfall_id = card_data.get('scryfall_id')
-        key = _key(scryfall_id, foil, condition, storage)
+        key = _key(scryfall_id, foil, storage)
 
         existing = existing_rows.get(key) if scryfall_id else None
         if existing:
@@ -506,7 +488,6 @@ def import_collection(
             card = Card(
                 quantity=entry['quantity'],
                 foil=foil,
-                condition=condition,
                 storage_location=storage,
                 purchase_price=entry.get('purchase_price'),
                 **card_data,
@@ -615,7 +596,6 @@ def import_deck(
                     existing = Card.query.filter_by(
                         scryfall_id=scryfall_id,
                         foil=foil,
-                        condition='NM',
                         storage_location=storage,
                     ).first()
 
@@ -625,7 +605,6 @@ def import_deck(
                     collection_card = Card(
                         quantity=entry['quantity'],
                         foil=foil,
-                        condition='NM',
                         storage_location=storage,
                         **card_data,
                     )

@@ -24,7 +24,7 @@
         <code>1x Swords to Plowshares (CMM) 50 *F*</code><br>
         Or a <strong>collection CSV export</strong> from ManaBox, Moxfield, Delver Lens, Dragon Shield and similar apps
         (detected from its header row). Scryfall ID or set + collector number columns import the exact printing;
-        condition, foil, purchase price and binder columns are kept.
+        foil, purchase price and binder columns are kept (condition is ignored).
       </p>
       <div style="display:flex; gap:0.5rem; align-items:center; margin-bottom:0.5rem; flex-wrap:wrap;">
         <label for="col-file" class="btn btn-ghost btn-sm" style="cursor:pointer; margin:0;">📄 Load CSV / text file…</label>
@@ -32,7 +32,7 @@
         <span id="col-file-info" class="form-hint" style="margin:0;"></span>
       </div>
       <textarea id="col-text" class="import-textarea"
-                placeholder="4 Lightning Bolt&#10;2 Snapcaster Mage (ISD)&#10;1x Black Lotus (LEA) [foil]&#10;&#10;— OR a CSV —&#10;Name,Set code,Collector number,Foil,Quantity,Scryfall ID,Condition&#10;Sol Ring,C21,263,normal,1,…,near_mint"></textarea>
+                placeholder="4 Lightning Bolt&#10;2 Snapcaster Mage (ISD)&#10;1x Black Lotus (LEA) [foil]&#10;&#10;— OR a CSV —&#10;Name,Set code,Collector number,Foil,Quantity,Scryfall ID&#10;Sol Ring,C21,263,normal,1,…"></textarea>
     </div>
 
     <div class="import-right">

@@ -127,10 +127,15 @@ function renderPriceBox(card, sc) {
   const num = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
   const fmt = (v, prefix = '', suffix = '') => (v === null || Number.isNaN(v) ? '—' : `${prefix}${v.toFixed(2)}${suffix}`);
 
+  // Scryfall prices are near mint; every copy is valued as Lightly Played
+  const lp = mp.lp_factor || 0.85;
   const liveUsd = num(foil ? (live.usd_foil ?? live.usd_etched ?? live.usd) : (live.usd ?? live.usd_foil));
-  const usd = mp.tcgplayer?.usd ?? liveUsd;
+  const usd = mp.tcgplayer?.usd ?? (liveUsd !== null ? liveUsd * lp : null);
+  const nmUsd = mp.tcgplayer?.nm_usd ?? liveUsd;
   const cad = mp.tcgplayer?.cad ?? (usd !== null && mp.rate_usd_cad ? usd * mp.rate_usd_cad : null);
-  const eur = num(foil ? (live.eur_foil ?? live.eur) : (live.eur ?? live.eur_foil));
+  const nmEur = num(foil ? (live.eur_foil ?? live.eur) : (live.eur ?? live.eur_foil));
+  const eur = nmEur !== null ? nmEur * lp : null;
+  const lpPct = Math.round(lp * 100);
   const tix = num(live.tix) ?? mp.mtgo?.tix ?? null;
   const rateStr = mp.rate_usd_cad ? `1 USD = C$${mp.rate_usd_cad.toFixed(2)}` : '';
 
@@ -150,16 +155,16 @@ function renderPriceBox(card, sc) {
   return `
     <div class="modal-pricing-box" style="margin-top:1rem;background:rgba(0,0,0,0.25);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:1rem;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;gap:0.5rem;flex-wrap:wrap;">
-        <div style="font-weight:700;color:#fff;font-size:0.95rem;">💰 Prices${foil ? ' (foil)' : ''}</div>
+        <div style="font-weight:700;color:#fff;font-size:0.95rem;">💰 Prices${foil ? ' (foil)' : ''} · Lightly Played</div>
         ${rateStr ? `<span class="badge" style="background:rgba(0,240,255,0.1);color:var(--cyan);font-size:0.75rem;">${rateStr}</span>` : ''}
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0.75rem;">
-        ${tile('TCGplayer (market)', fmt(usd, '$'), cad !== null ? fmt(cad, 'C$', ' CAD') : '')}
-        ${tile('Cardmarket', fmt(eur, '€'), '')}
+        ${tile('TCGplayer (LP)', fmt(usd, '$'), cad !== null ? fmt(cad, 'C$', ' CAD') : '')}
+        ${tile('Cardmarket (LP)', fmt(eur, '€'), '')}
         ${tile('MTGO (Cardhoarder)', fmt(tix, '', ' tix'), '')}
       </div>
       ${links ? `<div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-top:0.75rem;">${links}</div>` : ''}
-      <p style="font-size:0.72rem;color:var(--text-dim);margin:0.5rem 0 0;">Prices via Scryfall. Collection totals use the TCGplayer price.</p>
+      <p style="font-size:0.72rem;color:var(--text-dim);margin:0.5rem 0 0;">Prices via Scryfall, valued as Lightly Played (${lpPct}% of near mint${nmUsd !== null ? `: NM ${fmt(nmUsd, '$')}` : ''}${nmEur !== null ? ` / ${fmt(nmEur, '€')}` : ''}). Collection totals use the TCGplayer LP price.</p>
     </div>`;
 }
 
@@ -742,13 +747,13 @@ async function confirmBulkRemove() {
   }
 }
 
-// ── Bulk edit (storage / condition / finish) ────────────────────────────────────
+// ── Bulk edit (storage / finish) ────────────────────────────────────────────────
 function selectedPrintings() {
   const out = [];
   for (const card of bulkSelected.values()) {
     const printings = card.printings && card.printings.length ? card.printings : [
       { id: card.id, set_code: card.set_code, collector_number: card.collector_number, foil: card.foil,
-        condition: card.condition, quantity: card.quantity, storage_location: card.storage_location }
+        quantity: card.quantity, storage_location: card.storage_location }
     ];
     printings.forEach(p => out.push({ ...p, name: card.name }));
   }
@@ -764,7 +769,7 @@ async function openBulkEdit() {
       <input type="checkbox" class="bulk-edit-pick" data-printing-id="${p.id}" data-qty="${p.quantity || 0}" checked style="accent-color:var(--accent);" />
       <span style="flex:1; color:#fff; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(p.name)}</span>
       <span class="badge badge-set">${escHtml(p.set_code || '—')}${p.collector_number ? ' #' + escHtml(p.collector_number) : ''}${p.foil ? ' ✦' : ''}</span>
-      <span style="color:var(--text-dim); font-family:var(--font-mono);">${escHtml(p.condition || 'NM')} ×${p.quantity || 0}</span>
+      <span style="color:var(--text-dim); font-family:var(--font-mono);">×${p.quantity || 0}</span>
       <span style="color:var(--text-muted); width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escHtml(p.storage_location || '')}">📦 ${escHtml(p.storage_location || 'Binder')}</span>
     </label>`).join('');
   list.querySelectorAll('.bulk-edit-pick').forEach(cb => cb.addEventListener('change', updateBulkEditTotal));
@@ -773,7 +778,6 @@ async function openBulkEdit() {
   const storageInput = document.getElementById('bulk-edit-storage');
   storageInput.value = '';
   storageInput.classList.add('hidden');
-  document.getElementById('bulk-edit-condition').value = '';
   document.getElementById('bulk-edit-foil').value = '';
   updateBulkEditTotal();
   document.getElementById('bulk-edit-modal')?.classList.remove('hidden');
@@ -790,8 +794,6 @@ function bulkEditChanges() {
   const mode = document.getElementById('bulk-edit-storage-mode').value;
   if (mode === 'set') changes.storage_location = document.getElementById('bulk-edit-storage').value.trim();
   if (mode === 'clear') changes.storage_location = '';
-  const cond = document.getElementById('bulk-edit-condition').value;
-  if (cond) changes.condition = cond;
   const foil = document.getElementById('bulk-edit-foil').value;
   if (foil) changes.foil = foil === 'true';
   return changes;
@@ -806,7 +808,6 @@ function updateBulkEditTotal() {
   const changes = bulkEditChanges();
   const parts = [];
   if ('storage_location' in changes) parts.push(changes.storage_location ? `move to “${changes.storage_location}”` : 'clear storage');
-  if (changes.condition) parts.push(`condition ${changes.condition}`);
   if ('foil' in changes) parts.push(changes.foil ? 'foil' : 'non-foil');
   const totalEl = document.getElementById('bulk-edit-total');
   if (totalEl) totalEl.textContent = parts.length
@@ -933,7 +934,7 @@ function initCollectionPage() {
     if (e.target.value === 'set') input.focus();
     updateBulkEditTotal();
   });
-  ['bulk-edit-storage', 'bulk-edit-condition', 'bulk-edit-foil'].forEach(id => {
+  ['bulk-edit-storage', 'bulk-edit-foil'].forEach(id => {
     document.getElementById(id)?.addEventListener('input', updateBulkEditTotal);
     document.getElementById(id)?.addEventListener('change', updateBulkEditTotal);
   });

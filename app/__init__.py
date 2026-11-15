@@ -27,8 +27,42 @@ def create_app():
     with app.app_context():
         db.create_all()
         _migrate_columns()
+        _merge_condition_rows()
 
     return app
+
+
+def _merge_condition_rows():
+    """Condition is no longer tracked: merge rows that differed only by it.
+
+    Runs once per database. Afterwards every ``cards.condition`` is NULL, so the
+    check at the top finds nothing on later starts.
+    """
+    from .models import Card
+    try:
+        if Card.query.filter(Card.condition.isnot(None)).first() is None:
+            return
+        keep = {}
+        merged = 0
+        for card in Card.query.order_by(Card.id).all():
+            ident = card.scryfall_id or f'{card.name}|{card.set_code}|{card.collector_number}'
+            key = (ident, bool(card.foil), card.storage_location or None)
+            target = keep.get(key)
+            if target is None:
+                card.condition = None
+                keep[key] = card
+                continue
+            target.quantity = (target.quantity or 0) + (card.quantity or 0)
+            if target.purchase_price is None:
+                target.purchase_price = card.purchase_price
+            db.session.delete(card)
+            merged += 1
+        db.session.commit()
+        if merged:
+            print(f'Condition removed: merged {merged} collection row(s) that differed only by condition.')
+    except Exception as e:
+        db.session.rollback()
+        print(f'Migration notice (condition merge): {e}')
 
 
 def _migrate_columns():

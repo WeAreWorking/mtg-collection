@@ -18,7 +18,7 @@ Deck sites (Archidekt, Moxfield) are built around decklists, not physical copies
 
 | Table | One row per | Notes |
 | --- | --- | --- |
-| `cards` (`Card`) | printing + finish + condition + storage location | `quantity` counts copies. Card data (oracle text, colour identity, images, prices) is cached from Scryfall. |
+| `cards` (`Card`) | printing + finish + storage location | `quantity` counts copies. Card data (oracle text, colour identity, images, prices) is cached from Scryfall. |
 | `decks` (`Deck`) | deck | `format` drives the expected size: Commander 100, Draft/Sealed 40, everything else 60. |
 | `deck_cards` (`DeckCard`) | card per deck section | Linked to the collection **by name**, not by row, so any owned printing satisfies the slot. Flags: `is_commander`, `is_sideboard`. |
 | `edhrec_cache` (`EdhrecCache`) | EDHREC commander page | Flattened card list as JSON plus fetch time. |
@@ -31,7 +31,7 @@ Rules:
 - Deleting the last copy of a name from `cards` deletes its `deck_cards` rows.
 - Deck size counts commander + mainboard; the sideboard is shown separately.
 
-Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/__init__.py` adds columns that were introduced after a database was created.
+Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/__init__.py` adds columns that were introduced after a database was created. Card condition is not tracked: `cards.condition` is kept only so older databases load, and `_merge_condition_rows()` merges rows that differed only by condition, once.
 
 ---
 
@@ -43,7 +43,7 @@ Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/
 - Filters: text (name / type / rules text), colour identity (`C` = colourless), rarity, finish, deck, storage location, **⚡ SORTING Shared** (2+ decks) and **Unassigned** (no deck). Grouping and sorting happen before paging, so sorts are correct across pages.
 - Card window: every printing with editable quantity, finish and storage; **＋ Add** adds a copy of that exact printing.
 - Bulk actions: select names on one page or across all pages of a filter, then:
-  - **Edit:** set or clear the storage location, condition or finish of the selected printings (`POST /api/collection/bulk-edit`). Rows that become identical (same printing, finish, condition and location) are merged.
+  - **Edit:** set or clear the storage location or finish of the selected printings (`POST /api/collection/bulk-edit`). Rows that become identical (same printing, finish and location) are merged.
   - **Add to deck:** one copy of each name, to the mainboard or sideboard, using the normal deck rules (names already in the deck are skipped).
   - **Remove:** review every printing and choose how many copies of each to remove (`POST /api/collection/bulk-delete`).
 - Every removal asks for confirmation first, including saving a printing with quantity 0.
@@ -57,7 +57,7 @@ Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/
 ### Import
 
 - Text lists: `qty [x] name [(SET) [collector#]] [*F* | *E* | [foil]]`. A collector number is only read after a set code, so multi-word names without a set are kept whole. Set + collector number selects the exact printing.
-- Collection CSVs (ManaBox, Moxfield, Delver Lens, Dragon Shield…): detected from the header row; columns are matched by name (`_CSV_COLUMNS` in `importer.py`). Scryfall ID or set + collector number selects the printing; foil, condition, quantity, purchase price and binder/location are kept, and a row's binder overrides the Storage field. If set + number points to a different card than the name, the named card is imported from that set.
+- Collection CSVs (ManaBox, Moxfield, Delver Lens, Dragon Shield…): detected from the header row; columns are matched by name (`_CSV_COLUMNS` in `importer.py`). Scryfall ID or set + collector number selects the printing; foil, quantity, purchase price and binder/location are kept (condition columns are ignored), and a row's binder overrides the Storage field. If set + number points to a different card than the name, the named card is imported from that set.
 - Deck text: `Commander` / `Deck` / `Sideboard` / `Maybeboard` headers and Archidekt category tags set the section; maybeboard cards and cards whose primary category is `{noDeck}` are skipped.
 - Archidekt URLs are read through Archidekt's public deck API; categories the owner excluded from the deck are skipped. A deck that can't be fetched returns an error.
 - Cards are resolved with Scryfall's bulk `/cards/collection` endpoint (75 per request, duplicates sent once, 429 retry; an unknown set + collector number is retried by name + set), with single-card lookups as a fallback.
@@ -65,6 +65,7 @@ Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/
 ### Pricing
 
 - Stored per printing from Scryfall: TCGplayer market price (USD, non-foil and foil/etched) and MTGO price in tix.
+- Every copy is valued as **Lightly Played**: the stored near-mint prices are multiplied by `LP_PRICE_FACTOR` (default 0.85, set in the environment) for card prices, price sorting and totals. MTGO tix are not adjusted.
 - The card window also shows Cardmarket (EUR) and links to TCGplayer, Card Kingdom and Cardmarket from the live Scryfall card.
 - CAD = USD × a live exchange rate (open.er-api.com, falling back to frankfurter.app), cached for an hour. Navbar totals use the TCGplayer price for each copy's finish. **↻** re-fetches all prices.
 

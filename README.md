@@ -10,7 +10,7 @@ Background, data model and design decisions: [PROJECT_OVERVIEW.md](PROJECT_OVERV
 
 | Page | What it does |
 | --- | --- |
-| **Collection** (`/collection`) | Table or grid view of everything you own. Copies with the same name are grouped into one row (total quantity, every printing listed). Search by name, type or rules text; filter by colour identity, rarity, finish, deck, storage location, or **⚡ SORTING Shared** (cards in 2+ decks). Sort by name, price, quantity, mana value, rarity or date added. The card window shows every printing (edit quantity / finish / storage, **＋ Add** a copy of that printing) and prices. Select cards across pages, then **✏️ Edit** them (move to a storage box, change condition or finish), **🗂️ add them to a deck**, or **remove** them, choosing how many copies of each printing to remove. |
+| **Collection** (`/collection`) | Table or grid view of everything you own. Copies with the same name are grouped into one row (total quantity, every printing listed). Search by name, type or rules text; filter by colour identity, rarity, finish, deck, storage location, or **⚡ SORTING Shared** (cards in 2+ decks). Sort by name, price, quantity, mana value, rarity or date added. The card window shows every printing (edit quantity / finish / storage, **＋ Add** a copy of that printing) and prices. Select cards across pages, then **✏️ Edit** them (move to a storage box, change finish), **🗂️ add them to a deck**, or **remove** them, choosing how many copies of each printing to remove. |
 | **Decks** (`/decks`) | Create a deck and add cards **from your collection only**, choosing which printing to show. Commander decks only allow cards inside the commander's colour identity. Size badges check 100 (Commander), 40 (Draft/Sealed) or 60 (others), excluding the sideboard. **⭐ Recommendations** lists cards you own that EDHREC suggests for your commander, ranked by how many of that commander's decks run them. |
 | **Import** (`/import`) | Paste a card list or load a collection CSV (ManaBox, Moxfield, Delver Lens…) into the collection, or import a deck from an Archidekt URL or exported text (optionally adding its cards to the collection). |
 | **SORTING Builder** (`/sorting`) | Load decks from the database, see which cards are in 2+ decks (the Pool), and get the sleeve-stripe colours for every card: up to 48 deck slots (96 with half-marks), overlap matrix, step-by-step SCRY-Mode, CSV / print / JSON export. |
@@ -24,7 +24,7 @@ External data (all optional; cached so the app keeps working offline):
 
 | Source | Used for |
 | --- | --- |
-| [Scryfall](https://scryfall.com/docs/api) | Card data, images, prices (TCGplayer USD, Cardmarket EUR, MTGO tix) |
+| [Scryfall](https://scryfall.com/docs/api) | Card data, images, prices (TCGplayer USD, Cardmarket EUR, MTGO tix). Paper prices are shown as Lightly Played: 85% of near mint, or set `LP_PRICE_FACTOR` |
 | [EDHREC](https://edhrec.com) | Commander recommendations (cached 7 days per commander) |
 | [Archidekt](https://archidekt.com) | Deck import by URL (public decks) |
 | open.er-api.com / frankfurter.app | USD → CAD exchange rate (cached 1 hour) |
@@ -108,7 +108,7 @@ One card per line: quantity, name, then optionally `(SET)`, collector number and
 
 With a set code and collector number (`(CMM) 50`) that exact printing is imported.
 
-**Collection CSV exports** from scanner and collection apps (ManaBox, Moxfield, Delver Lens, Dragon Shield…) can be pasted or loaded with **📄 Load CSV / text file…** on the Collection Import tab. The header row is detected automatically; `Scryfall ID` or set + collector number columns pick the exact printing, and foil, condition, quantity, purchase price and binder/location columns are kept. For example, a ManaBox export:
+**Collection CSV exports** from scanner and collection apps (ManaBox, Moxfield, Delver Lens, Dragon Shield…) can be pasted or loaded with **📄 Load CSV / text file…** on the Collection Import tab. The header row is detected automatically; `Scryfall ID` or set + collector number columns pick the exact printing, and foil, quantity, purchase price and binder/location columns are kept (condition is ignored). For example, a ManaBox export:
 
 ```
 Name,Set code,Set name,Collector number,Foil,Rarity,Quantity,ManaBox ID,Scryfall ID,Purchase price,Misprint,Altered,Condition,Language,Purchase price currency
@@ -142,7 +142,7 @@ docs/           TrueNAS install guides
 | `GET` | `/api/collection` | Grouped collection search. Params: `q`, `color` (WUBRG or `C`), `rarity`, `foil`, `set_code`, `storage`, `in_deck` (`shared`, `unassigned`, `deck:<id>`, `storage:<name>`), `sort` (`name`, `price`, `quantity`, `cmc`, `rarity`, `added_at`), `order`, `page`, `per_page` |
 | `GET` `PUT` `DELETE` | `/api/collection/<id>` | Read, edit or delete one printing row |
 | `POST` | `/api/collection/bulk-delete` | `{items: [{printing_id, quantity?}]}` or `{ids: [...]}` |
-| `POST` | `/api/collection/bulk-edit` | `{ids: [...], storage_location?, condition?, foil?}`; identical rows are merged |
+| `POST` | `/api/collection/bulk-edit` | `{ids: [...], storage_location?, foil?}`; identical rows are merged |
 | `GET` | `/api/collection/search` | Owned cards for the deck builder (`q`, `deck_id`, `all=1` to ignore colour identity) |
 | `GET` | `/api/collection/storage-locations` | Distinct storage locations |
 | `POST` | `/api/collection/refresh-prices` | Re-fetch all prices from Scryfall |

@@ -1,14 +1,24 @@
 # Changelog
 
-## 2026-11-15: Bulk editing on the Collection page
+## 2026-11-15: Bulk editing, condition removed, Lightly Played pricing
 
 ### Added
-- **✏️ Edit selected:** move the selected cards to a storage box (or clear it), or change their condition or finish, in one step. Every selected printing is listed and can be unticked; existing boxes are suggested. New endpoint `POST /api/collection/bulk-edit`.
+- **✏️ Edit selected:** move the selected cards to a storage box (or clear it), or change their finish, in one step. Every selected printing is listed and can be unticked; existing boxes are suggested. New endpoint `POST /api/collection/bulk-edit`.
 - **🗂️ Add to deck:** adds one copy of each selected card to a deck's mainboard or sideboard. Cards already in the deck are skipped, and cards outside a Commander deck's colour identity are listed as not added.
 
 ### Fixed
 - Setting a printing's quantity to 0 in the card window and saving deleted it without asking. It now asks first and says if these are the last copies (which also removes the card from decks).
-- Moving cards into a box where the same printing, finish and condition already existed left two separate rows. They are now merged, from both bulk edit and the card window's "Apply to all".
+- Moving cards into a box where the same printing and finish already existed left two separate rows. They are now merged, from both bulk edit and the card window's "Apply to all".
+
+### Removed
+- **Card condition is no longer tracked.** It is gone from the bulk-edit dialog and the API, and CSV imports ignore any Condition column. Copies of the same printing, finish and storage location are now always one row.
+
+### Changed
+- **Every card is valued as Lightly Played.** Scryfall's near-mint prices are still stored, but card prices, sorting by price and the navbar totals use 85% of them. Set `LP_PRICE_FACTOR` (e.g. `0.9`) in the container's environment to change the percentage. The card window labels prices "LP" and shows the near-mint price underneath for reference. MTGO prices are unchanged.
+
+### Upgrade notes
+- On first start, rows that differed only by condition (e.g. NM and LP copies from a ManaBox import) are merged and their quantities added together. This happens once; the `condition` column stays in the database but is no longer used.
+- Collection value in the navbar drops to 85% of what it showed before (LP instead of near mint). No price refresh needed.
 
 ## 2026-11-14: Collection CSV import
 

@@ -276,7 +276,6 @@ def api_collection():
                 'collector_number': c.collector_number,
                 'quantity': c.quantity,
                 'foil': c.foil,
-                'condition': c.condition or 'NM',
                 'storage_location': c.storage_location or '',
                 'price_usd': pricing.active_usd_price(c),
                 'image_uri': c.image_uri,
@@ -307,7 +306,7 @@ def api_card_get(card_id):
 
 @main.route('/api/collection/<int:card_id>', methods=['PUT'])
 def api_card_edit(card_id):
-    """Edit one printing row: quantity (≥ 1), foil, condition, storage_location, purchase_price."""
+    """Edit one printing row: quantity (≥ 1), foil, storage_location, purchase_price."""
     card = Card.query.get_or_404(card_id)
     data = request.get_json() or {}
 
@@ -318,8 +317,6 @@ def api_card_edit(card_id):
         card.quantity = qty
     if 'foil' in data:
         card.foil = bool(data['foil'])
-    if 'condition' in data:
-        card.condition = (str(data['condition'] or '').strip().upper() or 'NM')[:10]
     if 'storage_location' in data:
         card.storage_location = (str(data['storage_location'] or '').strip() or None)
     if 'purchase_price' in data:
@@ -430,23 +427,19 @@ def api_card_bulk_delete():
     return jsonify(_bulk_delete_cards(request.get_json(silent=True) or {}))
 
 
-_CONDITIONS = ('NM', 'LP', 'MP', 'HP', 'DMG')
-
-
 def _printing_key(card):
     """Rows with the same key are the same physical stack and can be merged."""
     ident = card.scryfall_id or f'{card.name}|{card.set_code}|{card.collector_number}'
-    return (ident, bool(card.foil), (card.condition or 'NM').upper(), card.storage_location or None)
+    return (ident, bool(card.foil), card.storage_location or None)
 
 
 @main.route('/api/collection/bulk-edit', methods=['POST'])
 def api_card_bulk_edit():
-    """Change storage location, condition or finish on many printing rows.
+    """Change storage location or finish on many printing rows.
 
-    Body: ``{"ids": [12, 13], "storage_location"?: "Box 2", "condition"?: "LP",
-    "foil"?: true}``. Only the fields present are changed; an empty
+    Body: ``{"ids": [12, 13], "storage_location"?: "Box 2", "foil"?: true}``. Only the fields present are changed; an empty
     ``storage_location`` clears it. A row that ends up identical to another row
-    (same printing, finish, condition and location) is merged into it.
+    (same printing, finish and location) is merged into it.
     """
     data = request.get_json(silent=True) or {}
     ids = data.get('ids')
@@ -456,17 +449,12 @@ def api_card_bulk_edit():
     changes = {}
     if 'storage_location' in data:
         changes['storage_location'] = (str(data['storage_location'] or '').strip()[:200] or None)
-    if 'condition' in data:
-        cond = str(data['condition'] or '').strip().upper()
-        if cond not in _CONDITIONS:
-            return jsonify({'error': f'condition must be one of {", ".join(_CONDITIONS)}'}), 400
-        changes['condition'] = cond
     if 'foil' in data:
         if not isinstance(data['foil'], bool):
             return jsonify({'error': 'foil must be true or false'}), 400
         changes['foil'] = data['foil']
     if not changes:
-        return jsonify({'error': 'Nothing to change: send storage_location, condition or foil'}), 400
+        return jsonify({'error': 'Nothing to change: send storage_location or foil'}), 400
 
     wanted = {i for i in (_to_int(x) for x in ids) if i is not None}
     cards = Card.query.filter(Card.id.in_(wanted)).order_by(Card.id).all() if wanted else []
@@ -1078,7 +1066,7 @@ def api_collection_search():
 
 @main.route('/api/stats')
 def api_stats():
-    """Navbar totals: copies, unique names, decks and collection value (USD + CAD)."""
+    """Navbar totals: copies, unique names, decks and collection value (USD + CAD, Lightly Played)."""
     rate = pricing.get_usd_to_cad_rate()
     total_cards = db.session.query(db.func.sum(Card.quantity)).scalar() or 0
     unique_cards = db.session.query(db.func.count(db.func.distinct(Card.name))).scalar() or 0
@@ -1087,9 +1075,9 @@ def api_stats():
     rows = db.session.query(Card.quantity, Card.foil, Card.price_usd, Card.price_usd_foil).all()
     total_value_usd = 0.0
     for qty, foil, usd, usd_foil in rows:
-        price = (usd_foil if usd_foil is not None else usd) if foil else (usd if usd is not None else usd_foil)
-        if price is not None:
-            total_value_usd += price * (qty or 0)
+        nm = (usd_foil if usd_foil is not None else usd) if foil else (usd if usd is not None else usd_foil)
+        if nm is not None:
+            total_value_usd += pricing.lp_price(nm) * (qty or 0)
 
     total_value_usd = round(total_value_usd, 2)
     total_value_cad = round(total_value_usd * rate, 2)
@@ -1102,6 +1090,7 @@ def api_stats():
         'total_value_usd_fmt': f"${total_value_usd:,.2f}",
         'total_value_cad_fmt': f"C${total_value_cad:,.2f}",
         'usd_cad_rate': rate,
+        'lp_factor': pricing.LP_PRICE_FACTOR,
     })
 
 

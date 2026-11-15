@@ -5,7 +5,7 @@ from . import db
 class Card(db.Model):
     """Physical copies of one printing that you own.
 
-    One row per printing + finish + condition + storage location; ``quantity``
+    One row per printing + finish + storage location; ``quantity``
     counts the copies. Rows with the same ``name`` are grouped in the UI.
     """
     __tablename__ = 'cards'
@@ -20,7 +20,7 @@ class Card(db.Model):
     # Physical copies
     quantity = db.Column(db.Integer, default=1, nullable=False)
     foil = db.Column(db.Boolean, default=False, nullable=False)
-    condition = db.Column(db.String(10), default='NM')      # NM, LP, MP, HP, DMG
+    condition = db.Column(db.String(10), nullable=True)     # unused (kept for existing databases)
     storage_location = db.Column(db.String(200))            # e.g. "Binder A"
     purchase_price = db.Column(db.Float, nullable=True)     # per copy; not exposed in the UI
 
@@ -58,7 +58,6 @@ class Card(db.Model):
             'collector_number': self.collector_number,
             'quantity': self.quantity,
             'foil': self.foil,
-            'condition': self.condition,
             'storage_location': self.storage_location,
             'purchase_price': self.purchase_price,
             'price_usd': market_data['primary_usd'],
