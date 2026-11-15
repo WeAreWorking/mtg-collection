@@ -53,6 +53,7 @@ Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/
 ### Import
 
 - Text lists: `qty [x] name [(SET) [collector#]] [*F* | *E* | [foil]]`. A collector number is only read after a set code, so multi-word names without a set are kept whole. Set + collector number selects the exact printing.
+- Collection CSVs (ManaBox, Moxfield, Delver Lens, Dragon Shield…): detected from the header row; columns are matched by name (`_CSV_COLUMNS` in `importer.py`). Scryfall ID or set + collector number selects the printing; foil, condition, quantity, purchase price and binder/location are kept, and a row's binder overrides the Storage field. If set + number points to a different card than the name, the named card is imported from that set.
 - Deck text: `Commander` / `Deck` / `Sideboard` / `Maybeboard` headers and Archidekt category tags set the section; maybeboard cards and cards whose primary category is `{noDeck}` are skipped.
 - Archidekt URLs are read through Archidekt's public deck API; categories the owner excluded from the deck are skipped. A deck that can't be fetched returns an error.
 - Cards are resolved with Scryfall's bulk `/cards/collection` endpoint (75 per request, duplicates sent once, 429 retry; an unknown set + collector number is retried by name + set), with single-card lookups as a fallback.

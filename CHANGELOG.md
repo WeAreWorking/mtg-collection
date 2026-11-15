@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-11-14: Collection CSV import
+
+### Added
+- **Collection CSV import.** The Collection Import box accepts CSV exports from scanner and collection apps (ManaBox, Moxfield, Delver Lens, Dragon Shield and similar), pasted or loaded with the new **📄 Load CSV / text file…** button. A CSV is detected from its header row and columns are matched by name (comma, semicolon or tab separated).
+  - `Scryfall ID`, or set code + collector number, imports the exact printing.
+  - Foil/etched, condition (NM/LP/MP/HP/DMG, including names like `near_mint` or `Good`), quantity and purchase price are kept.
+  - A binder / folder / location column becomes the storage location and takes priority over the Storage field.
+  - Rows with a bad quantity are listed as errors instead of stopping the import.
+
+### Fixed
+- If a line's set + collector number points to a different card than its name (a typo, or a mismatched export), the card named is imported from that set instead of the card at that number.
+
+### Performance
+- Collection imports load existing rows once instead of running one query per line, which matters for imports of thousands of cards.
+
 ## 2026-11-12: Deck recommendations, bug fixes and cleanup
 
 ### Added

@@ -1072,6 +1072,22 @@ function initImportPage() {
     });
   });
 
+  // Load a CSV / text file into the collection textarea
+  document.getElementById('col-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    const info = document.getElementById('col-file-info');
+    if (!file) return;
+    try {
+      const text = await file.text();
+      document.getElementById('col-text').value = text;
+      const lines = text.split(/\r?\n/).filter(l => l.trim()).length;
+      if (info) info.textContent = `${file.name} · ${lines.toLocaleString()} lines loaded`;
+    } catch (err) {
+      if (info) info.textContent = `Could not read ${file.name}: ${err.message}`;
+    }
+    e.target.value = '';  // allow re-loading the same file
+  });
+
   // Collection import
   document.getElementById('btn-import-collection').addEventListener('click', async () => {
     const btn  = document.getElementById('btn-import-collection');
@@ -1094,8 +1110,9 @@ function initImportPage() {
       const errList = data.errors.length
         ? `<ul>${data.errors.map(e => `<li>${escHtml(e)}</li>`).join('')}</ul>` : '';
       showResult(result, data.skipped > 0 ? 'error' : 'success',
-        `✅ Imported <strong>${data.imported}</strong> cards.` +
-        (data.skipped > 0 ? ` ⚠️ ${data.skipped} card(s) could not be found:${errList}` : '')
+        `✅ Imported <strong>${data.imported.toLocaleString()}</strong> cards` +
+        (data.format === 'csv' ? ` from a CSV (${(data.rows || 0).toLocaleString()} rows).` : '.') +
+        (data.skipped > 0 ? ` ⚠️ ${data.skipped} row(s) could not be imported:${errList}` : '')
       );
       loadNavStats();
     } catch (e) {

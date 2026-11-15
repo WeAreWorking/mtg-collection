@@ -17,9 +17,16 @@ A collector number is only recognised after a set code, so multi-word names
 without a set code ("4 Lightning Bolt") are kept whole. With a set code and
 collector number the exact printing is imported (e.g. a borderless variant).
 
+Collection CSV exports from scanner and collection apps (ManaBox, Moxfield,
+Delver Lens, Dragon Shield…) are detected by their header row; columns are
+matched by name (see ``_CSV_COLUMNS``). A ``Scryfall ID`` column pins the
+exact printing.
+
 Archidekt URLs (public decks) are fetched through Archidekt's JSON API:
     https://archidekt.com/decks/7760144/zimone_mystery_unraveler
 """
+import csv
+import io
 import re
 import requests
 from . import db
@@ -115,6 +122,134 @@ def parse_collection_text(text: str) -> list[dict]:
             parsed.pop('section', None)
             results.append(parsed)
     return results
+
+
+# ── Collection CSV ───────────────────────────────────────────────────────────
+
+# Field → accepted header names (lowercase, "_" and "-" read as spaces).
+# Order matters: the first header found wins, so "set code" beats "set".
+_CSV_COLUMNS = {
+    'name': ('name', 'card name', 'card'),
+    'quantity': ('quantity', 'count', 'qty', 'amount', 'total qty'),
+    'set_code': ('set code', 'setcode', 'edition code', 'edition', 'set'),
+    'collector_number': ('collector number', 'collector no', 'collector #', 'card number', 'number', 'cn'),
+    'scryfall_id': ('scryfall id', 'scryfallid'),
+    'foil': ('foil', 'finish', 'printing', 'is foil'),
+    'condition': ('condition',),
+    'purchase_price': ('purchase price', 'price bought', 'acquired price'),
+    'storage': ('binder name', 'binder', 'folder name', 'folder', 'location', 'storage location', 'storage'),
+}
+
+_CONDITIONS = {
+    'nm': 'NM', 'near mint': 'NM', 'mint': 'NM', 'm': 'NM',
+    'lp': 'LP', 'lightly played': 'LP', 'light played': 'LP', 'excellent': 'LP', 'ex': 'LP',
+    'sp': 'LP', 'slightly played': 'LP', 'good': 'MP', 'gd': 'MP',
+    'mp': 'MP', 'moderately played': 'MP', 'played': 'MP', 'pl': 'MP',
+    'hp': 'HP', 'heavily played': 'HP', 'poor': 'DMG', 'po': 'DMG',
+    'dmg': 'DMG', 'damaged': 'DMG',
+}
+
+
+def _norm_header(value: str) -> str:
+    return re.sub(r'\s+', ' ', re.sub(r'[_\-]', ' ', (value or '').strip().lower().lstrip('﻿'))).strip()
+
+
+def _csv_column_map(header: list[str]) -> dict:
+    """Map our field names to column indexes for a CSV header row."""
+    normalised = [_norm_header(h) for h in header]
+    mapping = {}
+    for field, aliases in _CSV_COLUMNS.items():
+        for alias in aliases:
+            if alias in normalised:
+                mapping[field] = normalised.index(alias)
+                break
+    return mapping
+
+
+def looks_like_csv(text: str) -> bool:
+    """True when the first non-empty line is a CSV header with a card name column."""
+    first = next((line for line in (text or '').splitlines() if line.strip()), '')
+    if ',' not in first and ';' not in first and '\t' not in first:
+        return False
+    try:
+        dialect = csv.Sniffer().sniff(first, delimiters=',;\t')
+        header = next(csv.reader([first], dialect))
+    except (csv.Error, StopIteration):
+        header = first.split(',')
+    mapping = _csv_column_map(header)
+    return ('name' in mapping or 'scryfall_id' in mapping) and len(header) >= 2
+
+
+def _csv_foil(value: str) -> bool:
+    v = (value or '').strip().lower()
+    return v in ('foil', 'etched', 'true', 'yes', 'y', '1', 'f', 'e') or 'foil' in v and 'non' not in v and 'normal' not in v
+
+
+def _csv_condition(value: str) -> str:
+    v = re.sub(r'[_\-]', ' ', (value or '').strip().lower())
+    return _CONDITIONS.get(v, 'NM')
+
+
+def parse_collection_csv(text: str) -> tuple[list[dict], list[str]]:
+    """Parse a collection CSV export into card entries plus row errors.
+
+    Entries have ``quantity, name, set_code, collector_number, scryfall_id,
+    foil, condition, purchase_price, storage``.
+    """
+    text = (text or '').lstrip('﻿')
+    first = next((line for line in text.splitlines() if line.strip()), '')
+    try:
+        dialect = csv.Sniffer().sniff(first, delimiters=',;\t')
+    except csv.Error:
+        dialect = csv.excel
+    rows = csv.reader(io.StringIO(text), dialect)
+
+    header = None
+    entries, errors = [], []
+    for line_no, row in enumerate(rows, start=1):
+        if not any(cell.strip() for cell in row):
+            continue
+        if header is None:
+            header = _csv_column_map(row)
+            continue
+
+        def cell(field):
+            idx = header.get(field)
+            return row[idx].strip() if idx is not None and idx < len(row) else ''
+
+        name = cell('name')
+        scryfall_id = cell('scryfall_id') or None
+        if not name and not scryfall_id:
+            errors.append(f'Row {line_no}: no card name')
+            continue
+        qty_raw = cell('quantity')
+        try:
+            quantity = int(float(qty_raw)) if qty_raw else 1
+        except ValueError:
+            errors.append(f'Row {line_no}: invalid quantity "{qty_raw}" for {name or scryfall_id}')
+            continue
+        if quantity < 1:
+            continue
+        price_raw = cell('purchase_price').replace('$', '').replace(',', '.')
+        try:
+            purchase_price = float(price_raw) if price_raw else None
+        except ValueError:
+            purchase_price = None
+        set_code = cell('set_code').upper() or None
+        if set_code and not re.fullmatch(r'[A-Z0-9]{2,6}', set_code):
+            set_code = None   # a set *name* ("Modern Horizons 3"), not a code
+        entries.append({
+            'quantity': quantity,
+            'name': name,
+            'set_code': set_code,
+            'collector_number': (cell('collector_number') or None) if set_code else None,
+            'scryfall_id': scryfall_id,
+            'foil': _csv_foil(cell('foil')),
+            'condition': _csv_condition(cell('condition')),
+            'purchase_price': purchase_price,
+            'storage': cell('storage') or None,
+        })
+    return entries, errors
 
 
 def parse_deck_text(text: str) -> dict:
@@ -243,15 +378,22 @@ def _resolve_card(entry: dict, card_map: dict) -> dict | None:
     if sid and sid in card_map:
         return card_map[sid]
 
-    name_clean = entry['name'].strip()
+    name_clean = (entry.get('name') or '').strip()
     name_lower = name_clean.lower()
     set_code = entry.get('set_code')
     collector_number = entry.get('collector_number')
 
+    def _same_card(card):
+        """The printing found by set + number is the named card (guards against typos)."""
+        if not name_clean:
+            return True
+        found = (card.get('name') or '').lower()
+        return name_lower in (found, found.split(' // ')[0].strip())
+
     # 1b. Exact printing by set + collector number (e.g. a borderless variant)
     if set_code and collector_number:
         key = scryfall.printing_key(set_code, collector_number)
-        if key in card_map:
+        if key in card_map and _same_card(card_map[key]):
             return card_map[key]
 
     # 2. Name + set
@@ -279,7 +421,12 @@ def _resolve_card(entry: dict, card_map: dict) -> dict | None:
     if set_code and collector_number:
         raw = scryfall.get_card_by_set_number(set_code, collector_number)
         if raw and raw.get('object') != 'error':
-            return scryfall.flatten_card(raw)
+            flat = scryfall.flatten_card(raw)
+            if _same_card(flat):
+                return flat
+
+    if not name_clean:
+        return None  # CSV row with only a Scryfall ID that Scryfall doesn't know
 
     raw = scryfall.get_card_named(name_clean, set_code)
     if raw and raw.get('object') != 'error':
@@ -298,61 +445,81 @@ def import_collection(
     text: str,
     default_storage: str = '',
 ) -> dict:
-    """Import a card list into the collection.
+    """Import a card list or collection CSV into the collection.
+
+    CSV exports are detected by their header row (:func:`looks_like_csv`);
+    their condition, purchase price and binder/location columns are kept. A
+    row's own binder/location wins over ``default_storage``.
 
     Copies are merged into an existing row only when printing, finish,
     condition and storage location all match.
     """
-    parsed_lines = parse_collection_text(text)
+    default_storage = (default_storage or '').strip() or None
+    errors = []
+    is_csv = looks_like_csv(text)
+    if is_csv:
+        parsed_lines, errors = parse_collection_csv(text)
+    else:
+        parsed_lines = parse_collection_text(text)
     if not parsed_lines:
-        return {'imported': 0, 'skipped': 0, 'errors': ['No valid card lines found.']}
+        return {'imported': 0, 'skipped': 0, 'format': 'csv' if is_csv else 'text',
+                'errors': errors or ['No valid card lines found.']}
 
     card_map = scryfall.lookup_cards_bulk(parsed_lines)
 
+    # Existing rows by merge key, loaded once instead of one query per line
+    def _key(sid, foil, condition, storage):
+        return (sid, bool(foil), condition or 'NM', storage or None)
+
+    existing_rows = {}
+    for row in Card.query.filter(Card.scryfall_id.isnot(None)).all():
+        existing_rows.setdefault(_key(row.scryfall_id, row.foil, row.condition, row.storage_location), row)
+
     imported = 0
-    skipped = 0
-    errors = []
+    skipped = len(errors)
 
     for entry in parsed_lines:
         card_data = _resolve_card(entry, card_map)
 
         if card_data is None:
             skipped += 1
+            label = entry.get('name') or entry.get('scryfall_id') or '?'
             errors.append(
-                f"Not found: {entry['quantity']}x {entry['name']}" +
-                (f" ({entry['set_code']})" if entry.get('set_code') else '')
+                f"Not found: {entry['quantity']}x {label}" +
+                (f" ({entry['set_code']}" + (f" {entry['collector_number']}" if entry.get('collector_number') else '') + ")"
+                 if entry.get('set_code') else '')
             )
             continue
 
-        foil = entry.get('foil', False)
+        foil = bool(entry.get('foil', False))
+        condition = entry.get('condition') or 'NM'
+        storage = entry.get('storage') or default_storage
         scryfall_id = card_data.get('scryfall_id')
-        storage = default_storage or None
+        key = _key(scryfall_id, foil, condition, storage)
 
-        existing = None
-        if scryfall_id:
-            existing = Card.query.filter_by(
-                scryfall_id=scryfall_id,
-                foil=foil,
-                condition='NM',
-                storage_location=storage,
-            ).first()
-
+        existing = existing_rows.get(key) if scryfall_id else None
         if existing:
             existing.quantity += entry['quantity']
+            if existing.purchase_price is None and entry.get('purchase_price') is not None:
+                existing.purchase_price = entry['purchase_price']
         else:
             card = Card(
                 quantity=entry['quantity'],
                 foil=foil,
-                condition='NM',
+                condition=condition,
                 storage_location=storage,
+                purchase_price=entry.get('purchase_price'),
                 **card_data,
             )
             db.session.add(card)
+            if scryfall_id:
+                existing_rows[key] = card
 
         imported += entry['quantity']
 
     db.session.commit()
-    return {'imported': imported, 'skipped': skipped, 'errors': errors}
+    return {'imported': imported, 'skipped': skipped, 'format': 'csv' if is_csv else 'text',
+            'rows': len(parsed_lines), 'errors': errors}
 
 
 # ── Deck import ───────────────────────────────────────────────────────────────

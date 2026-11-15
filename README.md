@@ -12,7 +12,7 @@ Background, data model and design decisions: [PROJECT_OVERVIEW.md](PROJECT_OVERV
 | --- | --- |
 | **Collection** (`/collection`) | Table or grid view of everything you own. Copies with the same name are grouped into one row (total quantity, every printing listed). Search by name, type or rules text; filter by colour identity, rarity, finish, deck, storage location, or **⚡ SORTING Shared** (cards in 2+ decks). Sort by name, price, quantity, mana value, rarity or date added. The card window shows every printing (edit quantity / finish / storage, **＋ Add** a copy of that printing) and prices. Select cards across pages and **bulk-remove** them, choosing how many copies of each printing to remove. |
 | **Decks** (`/decks`) | Create a deck and add cards **from your collection only**, choosing which printing to show. Commander decks only allow cards inside the commander's colour identity. Size badges check 100 (Commander), 40 (Draft/Sealed) or 60 (others), excluding the sideboard. **⭐ Recommendations** lists cards you own that EDHREC suggests for your commander, ranked by how many of that commander's decks run them. |
-| **Import** (`/import`) | Paste a card list into the collection, or import a deck from an Archidekt URL or exported text (optionally adding its cards to the collection). |
+| **Import** (`/import`) | Paste a card list or load a collection CSV (ManaBox, Moxfield, Delver Lens…) into the collection, or import a deck from an Archidekt URL or exported text (optionally adding its cards to the collection). |
 | **SORTING Builder** (`/sorting`) | Load decks from the database, see which cards are in 2+ decks (the Pool), and get the sleeve-stripe colours for every card: up to 48 deck slots (96 with half-marks), overlap matrix, step-by-step SCRY-Mode, CSV / print / JSON export. |
 
 Rules the app enforces:
@@ -107,6 +107,13 @@ One card per line: quantity, name, then optionally `(SET)`, collector number and
 ```
 
 With a set code and collector number (`(CMM) 50`) that exact printing is imported.
+
+**Collection CSV exports** from scanner and collection apps (ManaBox, Moxfield, Delver Lens, Dragon Shield…) can be pasted or loaded with **📄 Load CSV / text file…** on the Collection Import tab. The header row is detected automatically; `Scryfall ID` or set + collector number columns pick the exact printing, and foil, condition, quantity, purchase price and binder/location columns are kept. For example, a ManaBox export:
+
+```
+Name,Set code,Set name,Collector number,Foil,Rarity,Quantity,ManaBox ID,Scryfall ID,Purchase price,Misprint,Altered,Condition,Language,Purchase price currency
+Sol Ring,C21,Commander 2021,263,foil,uncommon,1,…,…,1.00,false,false,near_mint,en,USD
+```
 
 Deck text may contain `Commander`, `Deck`/`Mainboard`, `Sideboard` and `Maybeboard` headers; a blank line ends the Commander block. Archidekt category tags (`[Commander{top}]`, `[Sideboard]`) put a card in that section. **Maybeboard cards, and cards whose primary Archidekt category is excluded from the deck (`{noDeck}`), are skipped.** Imported decks are stored under `Deck: <name>` in the collection unless you enter a storage location.
 
