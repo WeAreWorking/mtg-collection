@@ -333,6 +333,15 @@ function renderCardModal(card, scryfallCard) {
       try {
         if (printings.length > 0) {
           const rows = modalInner.querySelectorAll('.printing-row');
+          const zeroed = [...rows].filter(row => parseInt(row.querySelector('.printing-qty').value, 10) === 0);
+          if (zeroed.length) {
+            const labels = zeroed.map(row => row.querySelector('.badge-set')?.textContent.trim() || 'printing').join(', ');
+            const lastCopy = zeroed.length === rows.length;
+            const msg = `Quantity 0 removes ${zeroed.length === 1 ? 'this printing' : `these ${zeroed.length} printings`} of "${name}" from your collection (${labels}).`
+              + (lastCopy ? ' These are the last copies, so the card will also be removed from decks.' : '')
+              + '\n\nContinue?';
+            if (!confirm(msg)) return;
+          }
           for (const row of rows) {
             const pid = row.dataset.printingId;
             const qtyEl = row.querySelector('.printing-qty');
@@ -351,15 +360,11 @@ function renderCardModal(card, scryfallCard) {
           }
           const applyAll = document.getElementById('edit-storage-all');
           if (applyAll && applyAll.value.trim()) {
-            const loc = applyAll.value.trim();
-            for (const row of rows) {
-              const pid = row.dataset.printingId;
-              // Rows deleted above (qty 0) return 404; ignore those
-              await apiFetch(`/api/collection/${pid}`, {
-                method: 'PUT',
-                body: JSON.stringify({ storage_location: loc }),
-              }).catch(() => {});
-            }
+            // Rows deleted above (qty 0) are skipped by the server
+            await apiFetch('/api/collection/bulk-edit', {
+              method: 'POST',
+              body: JSON.stringify({ ids: [...rows].map(r => Number(r.dataset.printingId)), storage_location: applyAll.value.trim() }),
+            });
           }
         } else {
           const payload = {
@@ -428,12 +433,10 @@ function renderCardModal(card, scryfallCard) {
       const loc = document.getElementById('edit-storage-all').value.trim();
       if (!loc) { alert('Enter a storage location first.'); return; }
       try {
-        for (const p of printings) {
-          await apiFetch(`/api/collection/${p.id}`, {
-            method: 'PUT',
-            body: JSON.stringify({ storage_location: loc }),
-          });
-        }
+        await apiFetch('/api/collection/bulk-edit', {
+          method: 'POST',
+          body: JSON.stringify({ ids: printings.map(p => p.id), storage_location: loc }),
+        });
         closeModal();
         if (typeof loadCollection === 'function') loadCollection();
         loadNavStats();
@@ -558,7 +561,7 @@ async function populateDeckFilter() {
   } catch (e) { /* silent */ }
 }
 
-// ── Bulk remove ─────────────────────────────────────────────────────────────────
+// ── Bulk selection and remove ──────────────────────────────────────────────────
 // Selected cards keyed by name, holding their grouped data (survives paging)
 let bulkSelected = new Map();
 let lastCollectionCards = [];
@@ -628,6 +631,8 @@ function updateBulkBar() {
     if (countEl) countEl.textContent = `${selected.length} name${selected.length !== 1 ? 's' : ''} · ${totalCopies} copies`;
   }
   if (clearBtn) clearBtn.classList.toggle('hidden', !show);
+  document.getElementById('btn-bulk-edit')?.classList.toggle('hidden', !show);
+  document.getElementById('btn-bulk-deck')?.classList.toggle('hidden', !show);
   syncSelectAllCheckbox();
 }
 
@@ -737,10 +742,206 @@ async function confirmBulkRemove() {
   }
 }
 
+// ── Bulk edit (storage / condition / finish) ────────────────────────────────────
+function selectedPrintings() {
+  const out = [];
+  for (const card of bulkSelected.values()) {
+    const printings = card.printings && card.printings.length ? card.printings : [
+      { id: card.id, set_code: card.set_code, collector_number: card.collector_number, foil: card.foil,
+        condition: card.condition, quantity: card.quantity, storage_location: card.storage_location }
+    ];
+    printings.forEach(p => out.push({ ...p, name: card.name }));
+  }
+  return out;
+}
+
+async function openBulkEdit() {
+  if (!bulkSelected.size) return;
+  const list = document.getElementById('bulk-edit-list');
+  if (!list) return;
+  list.innerHTML = selectedPrintings().map(p => `
+    <label style="display:flex; align-items:center; gap:0.5rem; font-size:0.82rem; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:6px; padding:0.35rem 0.5rem;">
+      <input type="checkbox" class="bulk-edit-pick" data-printing-id="${p.id}" data-qty="${p.quantity || 0}" checked style="accent-color:var(--accent);" />
+      <span style="flex:1; color:#fff; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(p.name)}</span>
+      <span class="badge badge-set">${escHtml(p.set_code || '—')}${p.collector_number ? ' #' + escHtml(p.collector_number) : ''}${p.foil ? ' ✦' : ''}</span>
+      <span style="color:var(--text-dim); font-family:var(--font-mono);">${escHtml(p.condition || 'NM')} ×${p.quantity || 0}</span>
+      <span style="color:var(--text-muted); width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escHtml(p.storage_location || '')}">📦 ${escHtml(p.storage_location || 'Binder')}</span>
+    </label>`).join('');
+  list.querySelectorAll('.bulk-edit-pick').forEach(cb => cb.addEventListener('change', updateBulkEditTotal));
+  document.getElementById('bulk-edit-all').checked = true;
+  document.getElementById('bulk-edit-storage-mode').value = 'keep';
+  const storageInput = document.getElementById('bulk-edit-storage');
+  storageInput.value = '';
+  storageInput.classList.add('hidden');
+  document.getElementById('bulk-edit-condition').value = '';
+  document.getElementById('bulk-edit-foil').value = '';
+  updateBulkEditTotal();
+  document.getElementById('bulk-edit-modal')?.classList.remove('hidden');
+  // Existing boxes as suggestions
+  try {
+    const locations = await apiFetch('/api/collection/storage-locations');
+    document.getElementById('bulk-edit-storage-list').innerHTML =
+      (locations || []).map(l => `<option value="${escHtml(l)}"></option>`).join('');
+  } catch (e) { /* suggestions are optional */ }
+}
+
+function bulkEditChanges() {
+  const changes = {};
+  const mode = document.getElementById('bulk-edit-storage-mode').value;
+  if (mode === 'set') changes.storage_location = document.getElementById('bulk-edit-storage').value.trim();
+  if (mode === 'clear') changes.storage_location = '';
+  const cond = document.getElementById('bulk-edit-condition').value;
+  if (cond) changes.condition = cond;
+  const foil = document.getElementById('bulk-edit-foil').value;
+  if (foil) changes.foil = foil === 'true';
+  return changes;
+}
+
+function updateBulkEditTotal() {
+  const picks = [...document.querySelectorAll('.bulk-edit-pick')];
+  const chosen = picks.filter(cb => cb.checked);
+  const copies = chosen.reduce((a, cb) => a + (parseInt(cb.dataset.qty, 10) || 0), 0);
+  const all = document.getElementById('bulk-edit-all');
+  if (all) { all.checked = chosen.length === picks.length; all.indeterminate = chosen.length > 0 && chosen.length < picks.length; }
+  const changes = bulkEditChanges();
+  const parts = [];
+  if ('storage_location' in changes) parts.push(changes.storage_location ? `move to “${changes.storage_location}”` : 'clear storage');
+  if (changes.condition) parts.push(`condition ${changes.condition}`);
+  if ('foil' in changes) parts.push(changes.foil ? 'foil' : 'non-foil');
+  const totalEl = document.getElementById('bulk-edit-total');
+  if (totalEl) totalEl.textContent = parts.length
+    ? `Will ${parts.join(', ')} for ${copies} ${copies === 1 ? 'copy' : 'copies'} in ${chosen.length} printing${chosen.length !== 1 ? 's' : ''}.`
+    : 'Choose at least one change.';
+  const btn = document.getElementById('bulk-edit-confirm');
+  const storageMissing = document.getElementById('bulk-edit-storage-mode').value === 'set' && !changes.storage_location;
+  if (btn) btn.disabled = !parts.length || !chosen.length || storageMissing;
+}
+
+function closeBulkEdit() {
+  document.getElementById('bulk-edit-modal')?.classList.add('hidden');
+}
+
+async function confirmBulkEdit() {
+  const ids = [...document.querySelectorAll('.bulk-edit-pick')].filter(cb => cb.checked).map(cb => Number(cb.dataset.printingId));
+  const changes = bulkEditChanges();
+  if (!ids.length || !Object.keys(changes).length) return;
+  const btn = document.getElementById('bulk-edit-confirm');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try {
+    const res = await apiFetch('/api/collection/bulk-edit', { method: 'POST', body: JSON.stringify({ ids, ...changes }) });
+    closeBulkEdit();
+    clearBulkSelection();
+    populateDeckFilter();
+    await loadCollection();
+    loadNavStats();
+    const mergedNote = res.merged ? ` ${res.merged} duplicate row${res.merged !== 1 ? 's were' : ' was'} merged.` : '';
+    alert(`Updated ${res.copies} ${res.copies === 1 ? 'copy' : 'copies'} in ${res.updated} printing${res.updated !== 1 ? 's' : ''}.${mergedNote}`);
+  } catch (e) {
+    alert('Could not update cards: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Apply changes'; }
+  }
+}
+
+// ── Bulk add to deck ─────────────────────────────────────────────────────────────
+async function openBulkDeck() {
+  if (!bulkSelected.size) return;
+  const select = document.getElementById('bulk-deck-select');
+  const result = document.getElementById('bulk-deck-result');
+  const btn = document.getElementById('bulk-deck-confirm');
+  result.textContent = '';
+  btn.disabled = true;
+  btn.textContent = `Add ${bulkSelected.size} card${bulkSelected.size !== 1 ? 's' : ''}`;
+  select.innerHTML = '<option value="">Loading decks…</option>';
+  document.getElementById('bulk-deck-modal')?.classList.remove('hidden');
+  try {
+    const decks = await apiFetch('/api/decks');
+    if (!decks.length) {
+      select.innerHTML = '<option value="">No decks yet</option>';
+      result.textContent = 'Create a deck on the Decks page first.';
+      return;
+    }
+    select.innerHTML = decks.map(d => `<option value="${d.id}">${escHtml(d.name)} (${escHtml(d.format || '')})</option>`).join('');
+    btn.disabled = false;
+  } catch (e) {
+    select.innerHTML = '<option value="">Could not load decks</option>';
+  }
+}
+
+function closeBulkDeck() {
+  document.getElementById('bulk-deck-modal')?.classList.add('hidden');
+}
+
+async function confirmBulkDeck() {
+  const deckId = document.getElementById('bulk-deck-select').value;
+  if (!deckId) return;
+  const sideboard = document.getElementById('bulk-deck-section').value === 'side';
+  const btn = document.getElementById('bulk-deck-confirm');
+  const result = document.getElementById('bulk-deck-result');
+  btn.disabled = true;
+  const added = [], already = [], rejected = [];
+  try {
+    const deck = await apiFetch(`/api/decks/${deckId}`);
+    const inDeck = new Set((deck.cards || []).map(c => c.name));
+    const cards = [...bulkSelected.values()];
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i];
+      btn.textContent = `Adding ${i + 1} / ${cards.length}…`;
+      if (inDeck.has(card.name)) { already.push(card.name); continue; }
+      try {
+        await apiFetch(`/api/decks/${deckId}/cards`, {
+          method: 'POST',
+          body: JSON.stringify({ name: card.name, quantity: 1, is_sideboard: sideboard }),
+        });
+        added.push(card.name);
+      } catch (e) {
+        rejected.push(`${card.name}: ${e.message}`);
+      }
+    }
+  } catch (e) {
+    result.textContent = 'Could not load the deck: ' + e.message;
+    btn.disabled = false;
+    btn.textContent = 'Add cards';
+    return;
+  }
+  const lines = [`✅ Added ${added.length} card${added.length !== 1 ? 's' : ''} to “${document.getElementById('bulk-deck-select').selectedOptions[0]?.textContent || 'deck'}”.`];
+  if (already.length) lines.push(`Already in the deck (skipped): ${already.join(', ')}`);
+  if (rejected.length) lines.push(`⚠️ Not added:\n${rejected.join('\n')}`);
+  result.textContent = lines.join('\n\n');
+  btn.textContent = 'Done';
+  if (added.length) { loadCollection(); }
+}
+
 function initCollectionPage() {
   loadNavStats();
   populateDeckFilter();
   updateViewModeUI();
+
+  // Bulk edit / add to deck wiring
+  document.getElementById('btn-bulk-edit')?.addEventListener('click', openBulkEdit);
+  document.getElementById('bulk-edit-close')?.addEventListener('click', closeBulkEdit);
+  document.getElementById('bulk-edit-cancel')?.addEventListener('click', closeBulkEdit);
+  document.getElementById('bulk-edit-modal')?.addEventListener('click', (e) => { if (e.target.id === 'bulk-edit-modal') closeBulkEdit(); });
+  document.getElementById('bulk-edit-confirm')?.addEventListener('click', confirmBulkEdit);
+  document.getElementById('bulk-edit-all')?.addEventListener('change', (e) => {
+    document.querySelectorAll('.bulk-edit-pick').forEach(cb => { cb.checked = e.target.checked; });
+    updateBulkEditTotal();
+  });
+  document.getElementById('bulk-edit-storage-mode')?.addEventListener('change', (e) => {
+    const input = document.getElementById('bulk-edit-storage');
+    input.classList.toggle('hidden', e.target.value !== 'set');
+    if (e.target.value === 'set') input.focus();
+    updateBulkEditTotal();
+  });
+  ['bulk-edit-storage', 'bulk-edit-condition', 'bulk-edit-foil'].forEach(id => {
+    document.getElementById(id)?.addEventListener('input', updateBulkEditTotal);
+    document.getElementById(id)?.addEventListener('change', updateBulkEditTotal);
+  });
+  document.getElementById('btn-bulk-deck')?.addEventListener('click', openBulkDeck);
+  document.getElementById('bulk-deck-close')?.addEventListener('click', closeBulkDeck);
+  document.getElementById('bulk-deck-cancel')?.addEventListener('click', closeBulkDeck);
+  document.getElementById('bulk-deck-modal')?.addEventListener('click', (e) => { if (e.target.id === 'bulk-deck-modal') closeBulkDeck(); });
+  document.getElementById('bulk-deck-confirm')?.addEventListener('click', confirmBulkDeck);
 
   // Bulk remove wiring
   document.getElementById('select-all-cards')?.addEventListener('change', (e) => {
@@ -928,7 +1129,7 @@ function renderGrid(data) {
 
       return `
         <tr data-id="${card.id}" title="Click to view full card rulings and market pricing breakdown">
-          <td class="text-center"><input type="checkbox" class="bulk-select" data-name="${escHtml(card.name)}" ${bulkSelected.has(card.name) ? 'checked' : ''} title="Select for bulk remove" style="transform:scale(1.2); accent-color:var(--accent);" /></td>
+          <td class="text-center"><input type="checkbox" class="bulk-select" data-name="${escHtml(card.name)}" ${bulkSelected.has(card.name) ? 'checked' : ''} title="Select for bulk edit, add to deck or remove" style="transform:scale(1.2); accent-color:var(--accent);" /></td>
           <td class="text-center"><span class="badge badge-qty">×${card.quantity}</span></td>
           <td>
             <div class="table-card-name" title="${escHtml(card.name)}">
@@ -978,7 +1179,7 @@ function renderGrid(data) {
       return `
         <div class="card-tile" data-id="${card.id}" title="${escHtml(card.name)}">
           <div class="card-tile-select" style="position:absolute; top:6px; left:6px; z-index:2;">
-            <input type="checkbox" class="bulk-select" data-name="${escHtml(card.name)}" ${bulkSelected.has(card.name) ? 'checked' : ''} title="Select for bulk remove" onclick="event.stopPropagation()" style="transform:scale(1.3); accent-color:var(--accent); background:rgba(0,0,0,0.5);" />
+            <input type="checkbox" class="bulk-select" data-name="${escHtml(card.name)}" ${bulkSelected.has(card.name) ? 'checked' : ''} title="Select for bulk edit, add to deck or remove" onclick="event.stopPropagation()" style="transform:scale(1.3); accent-color:var(--accent); background:rgba(0,0,0,0.5);" />
           </div>
           <img src="${card.image_uri || ''}"
                alt="${escHtml(card.name)}"

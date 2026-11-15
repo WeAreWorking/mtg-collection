@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-15: Bulk editing on the Collection page
+
+### Added
+- **✏️ Edit selected:** move the selected cards to a storage box (or clear it), or change their condition or finish, in one step. Every selected printing is listed and can be unticked; existing boxes are suggested. New endpoint `POST /api/collection/bulk-edit`.
+- **🗂️ Add to deck:** adds one copy of each selected card to a deck's mainboard or sideboard. Cards already in the deck are skipped, and cards outside a Commander deck's colour identity are listed as not added.
+
+### Fixed
+- Setting a printing's quantity to 0 in the card window and saving deleted it without asking. It now asks first and says if these are the last copies (which also removes the card from decks).
+- Moving cards into a box where the same printing, finish and condition already existed left two separate rows. They are now merged, from both bulk edit and the card window's "Apply to all".
+
 ## 2026-11-14: Collection CSV import
 
 ### Added

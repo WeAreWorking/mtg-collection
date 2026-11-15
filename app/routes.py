@@ -430,6 +430,79 @@ def api_card_bulk_delete():
     return jsonify(_bulk_delete_cards(request.get_json(silent=True) or {}))
 
 
+_CONDITIONS = ('NM', 'LP', 'MP', 'HP', 'DMG')
+
+
+def _printing_key(card):
+    """Rows with the same key are the same physical stack and can be merged."""
+    ident = card.scryfall_id or f'{card.name}|{card.set_code}|{card.collector_number}'
+    return (ident, bool(card.foil), (card.condition or 'NM').upper(), card.storage_location or None)
+
+
+@main.route('/api/collection/bulk-edit', methods=['POST'])
+def api_card_bulk_edit():
+    """Change storage location, condition or finish on many printing rows.
+
+    Body: ``{"ids": [12, 13], "storage_location"?: "Box 2", "condition"?: "LP",
+    "foil"?: true}``. Only the fields present are changed; an empty
+    ``storage_location`` clears it. A row that ends up identical to another row
+    (same printing, finish, condition and location) is merged into it.
+    """
+    data = request.get_json(silent=True) or {}
+    ids = data.get('ids')
+    if not isinstance(ids, list) or not ids:
+        return jsonify({'error': 'ids must be a non-empty list of printing ids'}), 400
+
+    changes = {}
+    if 'storage_location' in data:
+        changes['storage_location'] = (str(data['storage_location'] or '').strip()[:200] or None)
+    if 'condition' in data:
+        cond = str(data['condition'] or '').strip().upper()
+        if cond not in _CONDITIONS:
+            return jsonify({'error': f'condition must be one of {", ".join(_CONDITIONS)}'}), 400
+        changes['condition'] = cond
+    if 'foil' in data:
+        if not isinstance(data['foil'], bool):
+            return jsonify({'error': 'foil must be true or false'}), 400
+        changes['foil'] = data['foil']
+    if not changes:
+        return jsonify({'error': 'Nothing to change: send storage_location, condition or foil'}), 400
+
+    wanted = {i for i in (_to_int(x) for x in ids) if i is not None}
+    cards = Card.query.filter(Card.id.in_(wanted)).order_by(Card.id).all() if wanted else []
+    copies = 0
+    for card in cards:
+        for field, value in changes.items():
+            setattr(card, field, value)
+        copies += card.quantity or 0
+    db.session.flush()
+
+    # Merge rows that are now identical, into the oldest row of each stack
+    names = {c.name for c in cards}
+    candidates = Card.query.filter(Card.name.in_(names)).order_by(Card.id).all() if names else []
+    keep = {}
+    merged = 0
+    for card in candidates:
+        key = _printing_key(card)
+        if key in keep:
+            keep[key].quantity = (keep[key].quantity or 0) + (card.quantity or 0)
+            if keep[key].purchase_price is None:
+                keep[key].purchase_price = card.purchase_price
+            db.session.delete(card)
+            merged += 1
+        else:
+            keep[key] = card
+
+    db.session.commit()
+    return jsonify({
+        'success': True,
+        'updated': len(cards),
+        'copies': copies,
+        'merged': merged,
+        'skipped': sorted(wanted - {c.id for c in cards}),
+    })
+
+
 @main.route('/api/collection/storage-locations')
 def api_storage_locations():
     """Distinct storage locations, for the collection filter dropdown."""

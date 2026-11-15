@@ -42,7 +42,11 @@ Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/
 - `/api/collection` groups rows by name: total `quantity`, `printings[]` (set, collector number, finish, storage, quantity, image), `sets[]`, and the decks that use the card. The display row prefers a foil printing with an image.
 - Filters: text (name / type / rules text), colour identity (`C` = colourless), rarity, finish, deck, storage location, **⚡ SORTING Shared** (2+ decks) and **Unassigned** (no deck). Grouping and sorting happen before paging, so sorts are correct across pages.
 - Card window: every printing with editable quantity, finish and storage; **＋ Add** adds a copy of that exact printing.
-- Bulk remove: select names on one page or across all pages of a filter, review every printing, and choose how many copies of each to remove (`POST /api/collection/bulk-delete`).
+- Bulk actions: select names on one page or across all pages of a filter, then:
+  - **Edit:** set or clear the storage location, condition or finish of the selected printings (`POST /api/collection/bulk-edit`). Rows that become identical (same printing, finish, condition and location) are merged.
+  - **Add to deck:** one copy of each name, to the mainboard or sideboard, using the normal deck rules (names already in the deck are skipped).
+  - **Remove:** review every printing and choose how many copies of each to remove (`POST /api/collection/bulk-delete`).
+- Every removal asks for confirmation first, including saving a printing with quantity 0.
 
 ### Decks
 
