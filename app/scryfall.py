@@ -2,9 +2,15 @@
 Scryfall API client (https://scryfall.com/docs/api).
 
 Bulk lookups use ``POST /cards/collection`` (up to 75 identifiers per
-request). A short delay between requests keeps well inside Scryfall's rate
-limit, and HTTP 429 responses are retried with backoff.
+request). Requests are spaced to Scryfall's published limits: 2 per second for
+the collection, search and named endpoints, 10 per second for the rest.
+
+"Scryfall doesn't know this card" and "Scryfall can't be reached" are kept
+apart: the first returns None, the second raises :class:`ScryfallUnavailable`,
+so an outage is never mistaken for a missing printing.
 """
+import re
+import threading
 import time
 from datetime import datetime
 from urllib.parse import quote
@@ -17,84 +23,121 @@ HEADERS = {
     'Accept': 'application/json',
     'Content-Type': 'application/json',
 }
-RATE_DELAY = 0.1  # seconds between requests (Scryfall asks for 50–100 ms)
-BATCH_SIZE = 75   # /cards/collection limit
+BATCH_SIZE = 75           # /cards/collection limit
+MIN_INTERVAL = 0.1        # seconds between any two requests
+STRICT_INTERVAL = 0.55    # seconds between requests to the endpoints below (limit: 2/s)
+STRICT_PATHS = ('/cards/collection', '/cards/search', '/cards/named', '/cards/random')
+MAX_ATTEMPTS = 4
+COOLDOWN = 35             # seconds to stay quiet after HTTP 429 without a Retry-After
 
 # Process-lifetime cache of full card objects fetched by ID (card modal)
 _CACHE = {}
 
+_UUID_RE = re.compile(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', re.IGNORECASE)
 
-def _request_with_retry(method: str, path: str, **kwargs) -> dict | None:
-    """GET/POST with up to 4 attempts, retrying on HTTP 429 and network errors.
+# Earliest time (monotonic) the next request may start, shared by all threads
+_pace_lock = threading.Lock()
+_next_any = 0.0
+_next_strict = 0.0
 
-    Returns the decoded JSON body, or None on any other status or after the
-    last attempt.
+
+class ScryfallUnavailable(Exception):
+    """Scryfall could not be reached, or kept refusing requests."""
+
+
+def is_scryfall_id(value) -> bool:
+    """True for a well-formed Scryfall UUID (one malformed ID fails a whole batch)."""
+    return isinstance(value, str) and bool(_UUID_RE.fullmatch(value.strip()))
+
+
+def _wait_turn(path: str) -> None:
+    """Reserve the next free request slot and sleep until it starts."""
+    global _next_any, _next_strict
+    strict = path.startswith(STRICT_PATHS)
+    with _pace_lock:
+        now = time.monotonic()
+        start = max(now, _next_any, _next_strict if strict else 0.0)
+        _next_any = start + MIN_INTERVAL
+        if strict:
+            _next_strict = start + STRICT_INTERVAL
+    if start > now:
+        time.sleep(start - now)
+
+
+def _cool_down(resp) -> None:
+    """After HTTP 429, hold back every request for as long as Scryfall asks."""
+    global _next_any
+    try:
+        seconds = float(resp.headers.get('Retry-After') or COOLDOWN)
+    except ValueError:
+        seconds = COOLDOWN
+    with _pace_lock:
+        _next_any = max(_next_any, time.monotonic() + min(max(seconds, 1), 120))
+
+
+def _request_with_retry(method: str, path: str, attempts: int = MAX_ATTEMPTS, **kwargs) -> dict | None:
+    """GET/POST, retrying on HTTP 429, server errors and network errors.
+
+    Returns the decoded JSON body, or None when Scryfall rejects the request
+    (unknown card, invalid identifier). Raises :class:`ScryfallUnavailable`
+    if no attempt got an answer.
     """
-    url = f'{BASE_URL}{path}' if path.startswith('/') else path
     kwargs.setdefault('headers', HEADERS)
     kwargs.setdefault('timeout', 15)
 
-    for attempt in range(4):
+    problem = 'no response'
+    for attempt in range(attempts):
+        if attempts == 1 and _next_any - time.monotonic() > 5:
+            raise ScryfallUnavailable('Scryfall asked us to slow down. Try again in a minute.')
+        _wait_turn(path)
         try:
-            if method.upper() == 'POST':
-                resp = requests.post(url, **kwargs)
-            else:
-                resp = requests.get(url, **kwargs)
-
+            resp = requests.request(method, f'{BASE_URL}{path}', **kwargs)
             if resp.status_code == 200:
                 return resp.json()
+            problem = f'HTTP {resp.status_code}'
             if resp.status_code == 429:
-                time.sleep(3.0 * (attempt + 1))
-                continue
-            return None
-        except requests.RequestException:
-            time.sleep(0.5)
+                _cool_down(resp)
+            elif resp.status_code < 500:
+                return None
+            elif attempt < attempts - 1:
+                time.sleep(attempt + 1)
+        except (requests.RequestException, ValueError) as e:
+            problem = e.__class__.__name__
+            if attempt < attempts - 1:
+                time.sleep(attempt + 1)
 
-    return None
+    raise ScryfallUnavailable(f'Scryfall is not responding ({problem}). Try again in a few minutes.')
 
 
 def get_card_named(name: str, set_code: str = None) -> dict | None:
     """Fetch one card with ``/cards/named?fuzzy=`` (front face for DFCs), optionally in a set."""
-    clean_name = name.split(' // ')[0].strip() if ' // ' in name else name
-    params = {'fuzzy': clean_name}
+    params = {'fuzzy': name.split(' // ')[0].strip()}
     if set_code:
         params['set'] = set_code.lower()
-
-    data = _request_with_retry('GET', '/cards/named', params=params)
-    time.sleep(RATE_DELAY)
-    return data
+    return _request_with_retry('GET', '/cards/named', params=params)
 
 
-def get_card_by_id(scryfall_id: str) -> dict | None:
+def get_card_by_id(scryfall_id: str, attempts: int = MAX_ATTEMPTS) -> dict | None:
     """Fetch a card by its Scryfall UUID."""
+    if not is_scryfall_id(scryfall_id):
+        return None
     if scryfall_id in _CACHE:
         return _CACHE[scryfall_id]
-    data = _request_with_retry('GET', f'/cards/{scryfall_id}')
+    data = _request_with_retry('GET', f'/cards/{scryfall_id}', attempts=attempts)
     if data:
         _CACHE[scryfall_id] = data
-    time.sleep(RATE_DELAY)
     return data
 
 
 def get_card_by_set_number(set_code: str, collector_number: str) -> dict | None:
     """Fetch one exact printing with ``/cards/<set>/<collector_number>``."""
     path = f'/cards/{quote(set_code.lower(), safe="")}/{quote(str(collector_number), safe="")}'
-    data = _request_with_retry('GET', path)
-    time.sleep(RATE_DELAY)
-    return data
+    return _request_with_retry('GET', path)
 
 
 def printing_key(set_code: str, collector_number: str) -> tuple:
     """``card_map`` key for an exact printing (set + collector number)."""
     return ('#', (set_code or '').upper(), str(collector_number or '').lower())
-
-
-def search_cards(query: str, page: int = 1) -> dict | None:
-    """Run a Scryfall full-text search (``/cards/search``)."""
-    params = {'q': query, 'page': page}
-    data = _request_with_retry('GET', '/cards/search', params=params)
-    time.sleep(RATE_DELAY)
-    return data
 
 
 def extract_image_uris(card: dict) -> tuple[str | None, str | None]:
@@ -117,19 +160,35 @@ def extract_image_uris(card: dict) -> tuple[str | None, str | None]:
 def flatten_card(card: dict) -> dict:
     """Map a Scryfall card object to ``Card`` column values."""
     front_img, back_img = extract_image_uris(card)
+    faces = card.get('card_faces') or []
 
-    colors = card.get('colors', [])
+    # Reversible cards (Secret Lair) print the same card on both sides and are
+    # named "X // X"; store them as "X" so they match X in decks. Their type,
+    # mana value and text are only on the faces.
+    name = card.get('name', '')
+    halves = name.split(' // ')
+    if card.get('layout') == 'reversible_card' and len(halves) == 2 and halves[0] == halves[1]:
+        name = halves[0]
+        faces = faces[:1]
+
+    colors = card.get('colors')
+    if colors is None:
+        face_colors = {c for face in faces for c in face.get('colors') or []}
+        colors = [c for c in 'WUBRG' if c in face_colors]
     color_identity = card.get('color_identity', [])
 
     oracle_text = card.get('oracle_text', '')
-    if not oracle_text and 'card_faces' in card:
-        oracle_text = '\n//\n'.join(
-            face.get('oracle_text', '') for face in card.get('card_faces', [])
-        )
+    if not oracle_text and faces:
+        oracle_text = '\n//\n'.join(face.get('oracle_text', '') for face in faces)
 
     mana_cost = card.get('mana_cost', '')
-    if not mana_cost and 'card_faces' in card:
-        mana_cost = card['card_faces'][0].get('mana_cost', '')
+    if not mana_cost and faces:
+        mana_cost = faces[0].get('mana_cost', '')
+
+    type_line = card.get('type_line') or ' // '.join(f['type_line'] for f in faces if f.get('type_line'))
+    cmc = card.get('cmc')
+    if cmc is None:
+        cmc = (faces[0].get('cmc') if faces else None) or 0.0
 
     prices = card.get('prices') or {}
 
@@ -150,7 +209,7 @@ def flatten_card(card: dict) -> dict:
 
     return {
         'scryfall_id': card.get('id'),
-        'name': card.get('name', ''),
+        'name': name,
         'set_code': card.get('set', '').upper(),
         'set_name': card.get('set_name', ''),
         'collector_number': card.get('collector_number', ''),
@@ -158,11 +217,11 @@ def flatten_card(card: dict) -> dict:
         'image_uri_back': back_img,
         'colors': ','.join(colors),
         'color_identity': ','.join(color_identity),
-        'type_line': card.get('type_line', ''),
+        'type_line': type_line,
         'mana_cost': mana_cost,
         'oracle_text': oracle_text,
         'rarity': card.get('rarity', ''),
-        'cmc': card.get('cmc', 0.0),
+        'cmc': cmc,
         'keywords': ','.join(card.get('keywords', [])),
         'price_usd': price_usd,
         'price_usd_foil': price_usd_foil,
@@ -183,7 +242,7 @@ def lookup_cards_bulk(entries: list[dict]) -> dict:
 
     Returns flattened cards keyed by Scryfall ID, :func:`printing_key`,
     ``(name_lower, SET)`` and ``(name_lower, None)``; double-faced cards are
-    also keyed by front face.
+    also keyed by front face. Raises :class:`ScryfallUnavailable` in an outage.
     """
     if not entries:
         return {}
@@ -214,7 +273,7 @@ def lookup_cards_bulk(entries: list[dict]) -> dict:
     # (set, collector_number) → name, to retry printings Scryfall doesn't know
     printing_names = {}
     for e in entries:
-        if e.get('scryfall_id'):
+        if is_scryfall_id(e.get('scryfall_id')):
             item = {'id': e['scryfall_id']}
         elif e.get('set_code') and e.get('collector_number'):
             item = {'set': e['set_code'].lower(), 'collector_number': str(e['collector_number'])}
@@ -249,12 +308,9 @@ def lookup_cards_bulk(entries: list[dict]) -> dict:
             retry_ids = list({tuple(sorted(r.items())): r for r in retry_ids}.values())
 
             if retry_ids:
-                time.sleep(RATE_DELAY)
                 r2 = _request_with_retry('POST', '/cards/collection', json={'identifiers': retry_ids})
                 if r2:
                     for card in r2.get('data', []):
                         _store_card(card)
-
-        time.sleep(RATE_DELAY)
 
     return card_map

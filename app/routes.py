@@ -24,6 +24,13 @@ def _handle_missing_tables(err):
     raise err
 
 
+@main.app_errorhandler(scryfall_client.ScryfallUnavailable)
+def _handle_scryfall_down(err):
+    """Scryfall is down or rate-limiting us: discard the request's changes and say so."""
+    db.session.rollback()
+    return jsonify({'error': f'{err} Nothing was changed.'}), 503
+
+
 def _int_arg(name, default, minimum=None, maximum=None):
     """Integer query parameter with a default for missing/invalid values, clamped to a range."""
     try:
@@ -509,7 +516,8 @@ def api_storage_locations():
 @main.route('/api/scryfall/card/<scryfall_id>')
 def api_scryfall_card(scryfall_id):
     """Full Scryfall card object by ID (cached per process), for the card modal."""
-    card = scryfall_client.get_card_by_id(scryfall_id)
+    # One attempt only: the card window falls back to cached data
+    card = scryfall_client.get_card_by_id(scryfall_id, attempts=1)
     if card is None:
         return jsonify({'error': 'Card not found'}), 404
     return jsonify(card)
@@ -519,15 +527,25 @@ def api_scryfall_card(scryfall_id):
 
 @main.route('/api/import/collection', methods=['POST'])
 def api_import_collection():
-    """Import a card list: ``{text, storage?}``."""
+    """Import a card list or CSV: ``{text, storage?, mode?, preview?}``.
+
+    ``preview: true`` looks everything up and returns the counts without
+    saving. ``mode`` is ``add`` (default) or ``missing`` (only copies not
+    owned yet); see :func:`app.importer.import_collection`.
+    """
     data = request.get_json(silent=True) or {}
     text = _str_field(data, 'text')
     if not text:
         return jsonify({'error': 'No card list provided'}), 400
+    mode = _str_field(data, 'mode') or 'add'
+    if mode not in ('add', 'missing'):
+        return jsonify({'error': 'mode must be "add" or "missing"'}), 400
 
     result = importer.import_collection(
         text=text,
         default_storage=_str_field(data, 'storage'),
+        mode=mode,
+        preview=data.get('preview') is True,
     )
     return jsonify(result)
 
@@ -1118,11 +1136,16 @@ def api_refresh_prices():
     updated_count = 0
     now = datetime.utcnow()
     for c in cards:
-        flat = (card_map.get(c.scryfall_id) if c.scryfall_id else None) \
-            or card_map.get((c.name.lower(), c.set_code)) \
-            or card_map.get((c.name.lower(), None))
+        # A known printing only takes its own price, never another printing's
+        if c.scryfall_id:
+            flat = card_map.get(c.scryfall_id)
+        else:
+            flat = card_map.get((c.name.lower(), c.set_code)) or card_map.get((c.name.lower(), None))
         if not flat:
             continue
+        if not c.type_line:   # reversible cards imported before their faces were read
+            c.type_line, c.cmc = flat['type_line'], flat['cmc']
+            c.mana_cost, c.oracle_text = flat['mana_cost'], flat['oracle_text']
         c.price_usd = flat.get('price_usd')
         c.price_usd_foil = flat.get('price_usd_foil')
         c.price_market3 = flat.get('price_market3')

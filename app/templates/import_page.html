@@ -24,7 +24,7 @@
         <code>1x Swords to Plowshares (CMM) 50 *F*</code><br>
         Or a <strong>collection CSV export</strong> from ManaBox, Moxfield, Delver Lens, Dragon Shield and similar apps
         (detected from its header row). Scryfall ID or set + collector number columns import the exact printing;
-        foil, purchase price and binder columns are kept (condition is ignored).
+        foil, purchase price and binder columns are kept (condition and ManaBox wishlists are ignored).
       </p>
       <div style="display:flex; gap:0.5rem; align-items:center; margin-bottom:0.5rem; flex-wrap:wrap;">
         <label for="col-file" class="btn btn-ghost btn-sm" style="cursor:pointer; margin:0;">📄 Load CSV / text file…</label>
@@ -42,8 +42,9 @@
       <p class="form-hint" style="margin-top:0.35rem;">A CSV's own binder / location column takes priority.</p>
 
       <button id="btn-import-collection" class="btn btn-primary full-width mt-lg">
-        Import to Collection
+        Preview Import
       </button>
+      <p class="form-hint" style="margin-top:0.35rem;">Shows what will be added before anything is saved.</p>
     </div>
   </div>
 

@@ -562,7 +562,11 @@ async function populateDeckFilter() {
       html += `</optgroup>`;
     }
 
+    // Keep the current filter; a box that no longer exists falls back to "All"
+    const current = select.value;
     select.innerHTML = html;
+    select.value = current;
+    if (select.selectedIndex < 0) select.value = '';
   } catch (e) { /* silent */ }
 }
 
@@ -832,7 +836,8 @@ async function confirmBulkEdit() {
     const res = await apiFetch('/api/collection/bulk-edit', { method: 'POST', body: JSON.stringify({ ids, ...changes }) });
     closeBulkEdit();
     clearBulkSelection();
-    populateDeckFilter();
+    await populateDeckFilter();  // first: the filtered box may be empty now
+    currentPage = 1;
     await loadCollection();
     loadNavStats();
     const mergedNote = res.merged ? ` ${res.merged} duplicate row${res.merged !== 1 ? 's were' : ' was'} merged.` : '';
@@ -1290,40 +1295,8 @@ function initImportPage() {
     e.target.value = '';  // allow re-loading the same file
   });
 
-  // Collection import
-  document.getElementById('btn-import-collection').addEventListener('click', async () => {
-    const btn  = document.getElementById('btn-import-collection');
-    const text = document.getElementById('col-text').value.trim();
-    const result = document.getElementById('col-result');
-    if (!text) { showResult(result, 'error', 'Please paste a card list.'); return; }
-
-    btn.disabled = true;
-    btn.textContent = 'Importing… (this may take a minute)';
-    result.classList.add('hidden');
-
-    try {
-      const data = await apiFetch('/api/import/collection', {
-        method: 'POST',
-        body: JSON.stringify({
-          text,
-          storage:   document.getElementById('col-storage').value,
-        }),
-      });
-      const errList = data.errors.length
-        ? `<ul>${data.errors.map(e => `<li>${escHtml(e)}</li>`).join('')}</ul>` : '';
-      showResult(result, data.skipped > 0 ? 'error' : 'success',
-        `✅ Imported <strong>${data.imported.toLocaleString()}</strong> cards` +
-        (data.format === 'csv' ? ` from a CSV (${(data.rows || 0).toLocaleString()} rows).` : '.') +
-        (data.skipped > 0 ? ` ⚠️ ${data.skipped} row(s) could not be imported:${errList}` : '')
-      );
-      loadNavStats();
-    } catch (e) {
-      showResult(result, 'error', `Error: ${e.message}`);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Import to Collection';
-    }
-  });
+  // Collection import: preview first, then confirm
+  document.getElementById('btn-import-collection').addEventListener('click', previewCollectionImport);
 
   // Deck import
   document.getElementById('btn-import-deck').addEventListener('click', async () => {
@@ -1360,16 +1333,97 @@ function initImportPage() {
         `✅ Deck "<strong>${escHtml(deckDisplayName)}</strong>" imported with <strong>${data.imported}</strong> cards.` +
         (syncCol ? ` Cards have been added to your collection.` : '') +
         ` <a href="/decks">View decks →</a> or <a href="/collection">View collection →</a>` +
-        (data.skipped > 0 ? `<br>⚠️ ${data.skipped} card(s) not found:${errList}` : '')
+        (data.skipped > 0 ? `<br>⚠️ ${data.skipped} card(s) not found:${errList}` : '') +
+        importNoteList(data.substitutions, 'imported as a different printing')
       );
       loadNavStats();
     } catch (e) {
-      showResult(result, 'error', `Error: ${e.message}`);
+      showResult(result, 'error', `Error: ${escHtml(e.message)}`);
     } finally {
       btn.disabled = false;
       btn.textContent = 'Import Deck';
     }
   });
+}
+
+// Collapsible, scrollable list of import notes ('' when there are none)
+function importNoteList(items, label) {
+  if (!items || !items.length) return '';
+  return `<details style="margin-top:0.6rem;" ${items.length <= 20 ? 'open' : ''}>
+    <summary style="cursor:pointer;">⚠️ ${items.length.toLocaleString()} ${label}</summary>
+    <ul style="max-height:240px;overflow-y:auto;">${items.map(i => `<li>${escHtml(i)}</li>`).join('')}</ul>
+  </details>`;
+}
+
+async function previewCollectionImport() {
+  const btn = document.getElementById('btn-import-collection');
+  const result = document.getElementById('col-result');
+  const payload = {
+    text: document.getElementById('col-text').value.trim(),
+    storage: document.getElementById('col-storage').value.trim(),
+  };
+  if (!payload.text) { showResult(result, 'error', 'Please paste a card list or load a CSV.'); return; }
+
+  btn.disabled = true;
+  btn.textContent = 'Looking up cards… (large files take a minute or two)';
+  result.classList.add('hidden');
+  try {
+    const data = await apiFetch('/api/import/collection', {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, preview: true }),
+    });
+    renderImportPreview(result, data, payload);
+  } catch (e) {
+    showResult(result, 'error', `Error: ${escHtml(e.message)}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Preview Import';
+  }
+}
+
+function renderImportPreview(result, data, payload) {
+  const n = (v) => (v || 0).toLocaleString();
+  const copies = (v) => `${n(v)} ${v === 1 ? 'copy' : 'copies'}`;
+  const notes =
+    (data.wishlist_skipped ? `<p>📝 ${n(data.wishlist_skipped)} wishlist row(s) ignored (cards you don't own).</p>` : '') +
+    importNoteList(data.errors, 'row(s) can\'t be imported') +
+    importNoteList(data.substitutions, 'row(s) will be imported as a different printing');
+
+  if (!data.total) { showResult(result, 'error', `Nothing to import.${notes}`); return; }
+
+  const button = (mode, label, cls) => `<button type="button" class="btn ${cls}" data-import-mode="${mode}">${label}</button>`;
+  let owned = '';
+  let buttons = button('add', `Import ${copies(data.total)}`, 'btn-primary');
+  if (data.already_owned) {
+    owned = `<p>⚠️ You already have <strong>${n(data.already_owned)}</strong> of these. If this file is your whole collection,
+      add only the missing ones. If these are new cards, add them all.</p>`;
+    buttons = (data.missing ? button('missing', `Add only the ${n(data.missing)} missing`, 'btn-primary') : '') +
+      button('add', `Add all ${n(data.total)}`, 'btn-ghost');
+  }
+  showResult(result, data.already_owned || data.skipped || data.substitutions.length ? 'error' : 'success',
+    `<strong>Preview: nothing saved yet.</strong>
+     <p>Found ${copies(data.total)} in ${n(data.rows)} row(s).</p>${owned}${notes}
+     <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.9rem;">${buttons}
+       <button type="button" class="btn btn-ghost" data-import-cancel>Cancel</button></div>`);
+  result.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  result.querySelector('[data-import-cancel]').addEventListener('click', () => result.classList.add('hidden'));
+  result.querySelectorAll('[data-import-mode]').forEach(b => {
+    b.addEventListener('click', () => confirmCollectionImport(result, { ...payload, mode: b.dataset.importMode }));
+  });
+}
+
+async function confirmCollectionImport(result, payload) {
+  result.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  try {
+    const data = await apiFetch('/api/import/collection', { method: 'POST', body: JSON.stringify(payload) });
+    showResult(result, 'success',
+      `✅ Imported <strong>${data.imported.toLocaleString()}</strong> ${data.imported === 1 ? 'copy' : 'copies'}. <a href="/collection">View collection →</a>` +
+      importNoteList(data.errors, 'row(s) could not be imported') +
+      importNoteList(data.substitutions, 'row(s) matched a different printing'));
+    loadNavStats();
+  } catch (e) {
+    showResult(result, 'error', `Error: ${escHtml(e.message)}`);
+  }
 }
 
 function showResult(el, type, html) {

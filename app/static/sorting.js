@@ -724,7 +724,7 @@ function renderResults() {
     return `
       <tr class="${isDone ? 'is-done' : ''}">
         <td style="width: 45px; text-align: center;">
-          <input type="checkbox" ${isDone ? 'checked' : ''} onchange="toggleCardMarked('${escapeJs(card.name)}', this.checked)" style="transform: scale(1.2); cursor: pointer;" />
+          <input type="checkbox" ${isDone ? 'checked' : ''} data-card="${escapeHtml(card.name)}" onchange="toggleCardMarked(this.dataset.card, this.checked)" style="transform: scale(1.2); cursor: pointer;" />
         </td>
         <td>
           <div class="card-name-text" style="font-weight: 600; font-size: 0.95rem;">
@@ -925,11 +925,6 @@ function handleScrySkip() {
 function escapeHtml(str) {
   if (!str) return '';
   return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-function escapeJs(str) {
-  if (!str) return '';
-  return str.replace(/'/g, "\\'");
 }
 
 // Start only on the SORTING page

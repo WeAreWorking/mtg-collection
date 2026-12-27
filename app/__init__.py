@@ -28,6 +28,7 @@ def create_app():
         db.create_all()
         _migrate_columns()
         _merge_condition_rows()
+        _rename_reversible_cards()
 
     return app
 
@@ -63,6 +64,26 @@ def _merge_condition_rows():
     except Exception as e:
         db.session.rollback()
         print(f'Migration notice (condition merge): {e}')
+
+
+def _rename_reversible_cards():
+    """Rename reversible cards stored as "X // X" to "X" so they match X in decks.
+
+    They are recognised by their empty type line; art cards and double-faced
+    tokens with two equal names have one and are left alone.
+    """
+    from .models import Card, DeckCard
+    try:
+        for model in (Card, DeckCard):
+            blank = db.or_(model.type_line.is_(None), model.type_line == '')
+            for row in model.query.filter(model.name.like('% // %'), blank).all():
+                halves = row.name.split(' // ')
+                if len(halves) == 2 and halves[0] == halves[1]:
+                    row.name = halves[0]
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        print(f'Migration notice (reversible cards): {e}')
 
 
 def _migrate_columns():

@@ -108,14 +108,16 @@ One card per line: quantity, name, then optionally `(SET)`, collector number and
 
 With a set code and collector number (`(CMM) 50`) that exact printing is imported.
 
-**Collection CSV exports** from scanner and collection apps (ManaBox, Moxfield, Delver Lens, Dragon Shield…) can be pasted or loaded with **📄 Load CSV / text file…** on the Collection Import tab. The header row is detected automatically; `Scryfall ID` or set + collector number columns pick the exact printing, and foil, quantity, purchase price and binder/location columns are kept (condition is ignored). For example, a ManaBox export:
+**Collection CSV exports** from scanner and collection apps (ManaBox, Moxfield, Delver Lens, Dragon Shield…) can be pasted or loaded with **📄 Load CSV / text file…** on the Collection Import tab. The header row is detected automatically; `Scryfall ID` or set + collector number columns pick the exact printing, and foil, quantity, purchase price and binder/location columns are kept (condition and ManaBox wishlists are ignored). For example, a ManaBox export:
 
 ```
 Name,Set code,Set name,Collector number,Foil,Rarity,Quantity,ManaBox ID,Scryfall ID,Purchase price,Misprint,Altered,Condition,Language,Purchase price currency
 Sol Ring,C21,Commander 2021,263,foil,uncommon,1,…,…,1.00,false,false,near_mint,en,USD
 ```
 
-Deck text may contain `Commander`, `Deck`/`Mainboard`, `Sideboard` and `Maybeboard` headers; a blank line ends the Commander block. Archidekt category tags (`[Commander{top}]`, `[Sideboard]`) put a card in that section. **Maybeboard cards, and cards whose primary Archidekt category is excluded from the deck (`{noDeck}`), are skipped.** Imported decks are stored under `Deck: <name>` in the collection unless you enter a storage location.
+Collection imports show a **preview** first. If you already own some of the cards, choose **Add only the missing** (the file is your whole collection) or **Add all** (these are new cards). There is no undo, so back up `collection.db` before a large import.
+
+Deck text may contain `Commander`, `Deck`/`Mainboard`, `Sideboard` and `Maybeboard` headers; a blank line ends the Commander block. A `Companion` goes to the sideboard. Archidekt category tags (`[Commander{top}]`, `[Sideboard]`) put a card in that section. **Maybeboard cards, and cards whose primary Archidekt category is excluded from the deck (`{noDeck}`), are skipped.** Imported decks are stored under `Deck: <name>` in the collection unless you enter a storage location.
 
 ---
 
@@ -151,7 +153,8 @@ docs/           TrueNAS install guides
 | `POST` | `/api/decks/<id>/cards` | Add an owned card (`name` or `collection_card_id`, `quantity`, `is_commander`, `is_sideboard`) |
 | `PUT` `DELETE` | `/api/decks/<id>/cards/<card_id>` | Change quantity or section / remove from deck |
 | `GET` | `/api/decks/<id>/recommendations` | EDHREC suggestions you own (`sort=top\|synergy\|decks\|name`, `category`, `refresh=1`) |
-| `POST` | `/api/import/collection`, `/api/import/deck` | Imports |
+| `POST` | `/api/import/collection` | `{text, storage?, mode?, preview?}`; `mode` is `add` or `missing` (only copies not owned yet) |
+| `POST` | `/api/import/deck` | Deck import from text or an Archidekt URL |
 | `GET` | `/api/sorting/sync-data`, `/api/sorting/shared` | Decks for the SORTING builder; cards in 2+ decks |
 | `GET` | `/api/stats`, `/api/currency` | Navbar totals; USD→CAD rate |
 | `GET` | `/api/scryfall/card/<scryfall_id>` | Full Scryfall card (cached) |

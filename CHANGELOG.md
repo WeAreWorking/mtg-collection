@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-27: Safer collection imports
+
+### Added
+- **Import preview.** Collection imports show what will be added before anything is saved: copies found, copies you already own, rows that can't be imported, and rows that will come in as a different printing.
+- **Add only the missing copies.** For re-importing a full export: copies are counted per printing and finish across all storage locations, so cards moved to another box aren't added again. Quantities are never lowered.
+
+### Fixed
+- ManaBox wishlist rows (`Binder Type` = `list`) were imported as owned cards. They are now skipped.
+- When the exact printing wasn't found, another printing of the card was saved without saying so. All ways of finding the exact printing are now tried first, and any substitution is listed (deck imports too).
+- If Scryfall is down, imports and price refreshes stop with a message and change nothing, instead of guessing printings.
+- Scryfall requests now follow its limit of 2 per second for bulk lookups, and wait when asked to slow down.
+- A price refresh could give a printing the price of another printing of the same card.
+- Card names containing quotes (`"Ach! Hans, Run!"`) were misread from CSVs, and their checkbox on the SORTING page didn't work.
+- Reversible cards (Secret Lair) were stored as "Name // Name" without a type, so they didn't match decks. Existing ones are renamed on startup; a price refresh fills in their type.
+- Companions were imported as commanders. They now go to the sideboard.
+- The collection filter jumped back to "All" after a bulk edit while the list stayed filtered.
+- Invalid quantities such as `inf` or `0` are listed as errors.
+
+### Changed
+- `POST /api/import/collection` accepts `preview` and `mode` (`add` or `missing`).
+- SQLAlchemy is pinned in `requirements.txt`.
+
 ## 2026-11-15: Bulk editing, condition removed, Lightly Played pricing
 
 ### Added
