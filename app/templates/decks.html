@@ -15,6 +15,16 @@
   </div>
 </div>
 
+<details id="sharing-panel" class="sharing-panel hidden">
+  <summary id="sharing-summary"></summary>
+  <p class="form-hint">
+    More decks use these cards than you own copies of. Decks marked <strong>stand-in</strong> need a substitute card.
+    Moving a real card here doesn't change your decks or your collection.
+  </p>
+  <p id="sharing-message" class="sharing-error hidden" role="alert"></p>
+  <div id="sharing-list"></div>
+</details>
+
 <div id="deck-list" class="deck-list">
   <div class="loading-state">Loading decks…</div>
 </div>
@@ -193,6 +203,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='sharing.js') }}"></script>
 <script src="{{ url_for('static', filename='decks.js') }}"></script>
 <script>
   initDecksPage();

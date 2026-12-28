@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-27: Needs sharing
+
+### Added
+- **⚡ Needs sharing** on the Decks page: cards that more decks use than you own copies of, with the deck holding the real card and the decks that need a stand-in. **Move real card here** changes which deck has it.
+  - A card starts in the deck whose `Deck: <name>` storage box holds it, otherwise in the deck that had it first. It stays there until you move it, whatever you edit in the decks.
+  - New `card_homes` table (created automatically), new endpoints `GET /api/sharing` and `POST /api/sharing/home`.
+
 ## 2026-12-27: Edit Deck and undo
 
 ### Added

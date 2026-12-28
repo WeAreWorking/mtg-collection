@@ -11,7 +11,7 @@ Background, data model and design decisions: [PROJECT_OVERVIEW.md](PROJECT_OVERV
 | Page | What it does |
 | --- | --- |
 | **Collection** (`/collection`) | Table or grid view of everything you own. Copies with the same name are grouped into one row (total quantity, every printing listed). Search by name, type or rules text; filter by colour identity, rarity, finish, deck, storage location, or **⚡ SORTING Shared** (cards in 2+ decks). Sort by name, price, quantity, mana value, rarity or date added. The card window shows every printing (edit quantity / finish / storage, **＋ Add** a copy of that printing) and prices. Select cards across pages, then **✏️ Edit** them (move to a storage box, change finish), **🗂️ add them to a deck**, or **remove** them, choosing how many copies of each printing to remove. |
-| **Decks** (`/decks`) | Opening a deck shows it without anything that can change it. **✏️ Edit Deck** puts the deck next to a card finder: add cards **from your collection only**, replace one with **⇄**, pick another printing you own, and change quantity or section. Changes save as you go, and each can be undone for 15 seconds, also from another page. Commander decks only take cards inside the commander's colour identity, and one of each except basic lands and cards that allow more. Size badges check 100 (Commander), 40 (Draft/Sealed) or 60 (others), excluding the sideboard. The finder's **⭐ Recommended** tab lists cards you own that EDHREC suggests for your commander, ranked by how many of that commander's decks run them. |
+| **Decks** (`/decks`) | Opening a deck shows it without anything that can change it. **✏️ Edit Deck** puts the deck next to a card finder: add cards **from your collection only**, replace one with **⇄**, pick another printing you own, and change quantity or section. Changes save as you go, and each can be undone for 15 seconds, also from another page. Commander decks only take cards inside the commander's colour identity, and one of each except basic lands and cards that allow more. Size badges check 100 (Commander), 40 (Draft/Sealed) or 60 (others), excluding the sideboard. The finder's **⭐ Recommended** tab lists cards you own that EDHREC suggests for your commander, ranked by how many of that commander's decks run them. **⚡ Needs sharing** lists the cards your decks use more often than you own them, which deck has the real card, and which need a stand-in. |
 | **Import** (`/import`) | Paste a card list or load a collection CSV (ManaBox, Moxfield, Delver Lens…) into the collection, or import a deck from an Archidekt URL or exported text (optionally adding its cards to the collection). |
 | **SORTING Builder** (`/sorting`) | Load decks from the database, see which cards are in 2+ decks (the Pool), and get the sleeve-stripe colours for every card: up to 48 deck slots (96 with half-marks), overlap matrix, step-by-step SCRY-Mode, CSV / print / JSON export. |
 
@@ -127,15 +127,16 @@ Deck text may contain `Commander`, `Deck`/`Mainboard`, `Sideboard` and `Maybeboa
 ```
 app/
   __init__.py   app factory, SQLite setup, column migrations
-  models.py     Card, Deck, DeckCard, EdhrecCache
+  models.py     Card, Deck, DeckCard, CardHome, EdhrecCache
   routes.py     pages + JSON API
   deck_edit.py  deck rules, deck view, deck changes and undo
+  sharing.py    cards several decks share, and which deck has the real one
   importer.py   text / Archidekt parsing and import
   scryfall.py   Scryfall client (bulk lookups, retries)
   pricing.py    price selection and USD→CAD rate
   edhrec.py     EDHREC commander data + cache
   templates/    Jinja pages
-  static/       app.js (collection, import, shared code), decks.js, undo.js, sorting.js, CSS, mana symbols
+  static/       app.js (collection, import, shared code), decks.js, sharing.js, undo.js, sorting.js, CSS, mana symbols
 data/           collection.db (created on first run)
 docs/           TrueNAS install guides
 ```
@@ -158,6 +159,8 @@ docs/           TrueNAS install guides
 | `GET` | `/api/decks/<id>/recommendations` | EDHREC suggestions you own (`sort=top\|synergy\|decks\|name`, `category`, `refresh=1`, `lands_first=1`) |
 | `POST` | `/api/import/collection` | `{text, storage?, mode?, preview?}`; `mode` is `add` or `missing` (only copies not owned yet) |
 | `POST` | `/api/import/deck` | Deck import from text or an Archidekt URL; 400 if no card was found |
+| `GET` | `/api/sharing` | Cards that more decks use than you own copies of, with the real copies per deck |
+| `POST` | `/api/sharing/home` | Move a real copy to another deck: `{name, deck_id}` |
 | `GET` | `/api/sorting/sync-data`, `/api/sorting/shared` | Decks for the SORTING builder; cards in 2+ decks |
 | `GET` | `/api/stats`, `/api/currency` | Navbar totals; USD→CAD rate |
 | `GET` | `/api/scryfall/card/<scryfall_id>` | Full Scryfall card (cached) |

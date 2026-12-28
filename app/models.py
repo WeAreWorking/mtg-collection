@@ -92,6 +92,7 @@ class Deck(db.Model):
 
     cards = db.relationship('DeckCard', back_populates='deck',
                             cascade='all, delete-orphan', lazy='dynamic')
+    card_homes = db.relationship('CardHome', cascade='all, delete-orphan')
 
     def normalized_format(self):
         """Format for display; empty or numeric values (Archidekt format IDs) mean Commander."""
@@ -217,6 +218,17 @@ class DeckCard(db.Model):
             'color_identity': self.color_identity.split(',') if self.color_identity else [],
             'foil': self.foil,
         }
+
+
+class CardHome(db.Model):
+    """A deck that holds real copies of a shared card; the highest ``rank`` gets them first."""
+    __tablename__ = 'card_homes'
+    __table_args__ = (db.UniqueConstraint('name', 'deck_id'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(200), nullable=False)
+    deck_id = db.Column(db.Integer, db.ForeignKey('decks.id'), nullable=False)
+    rank = db.Column(db.Integer, nullable=False)
 
 
 class EdhrecCache(db.Model):

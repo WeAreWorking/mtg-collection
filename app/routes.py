@@ -11,6 +11,7 @@ from . import edhrec as edhrec_client
 from . import importer
 from . import pricing
 from . import scryfall as scryfall_client
+from . import sharing
 from .deck_edit import (COPIES_SQL, WUBRG, DeckEditError, color_identity_legal, deck_view, first_known,
                         get_commander_identity, is_commander_deck, is_land, owned_allows_many, parse_color_identity)
 from .models import Card, Deck, DeckCard
@@ -599,6 +600,23 @@ def api_deck_delete(deck_id):
     db.session.delete(deck)
     db.session.commit()
     return jsonify({'success': True})
+
+
+@main.route('/api/sharing')
+def api_sharing():
+    """Cards that more decks use than I own copies of, with the decks holding the real ones."""
+    return jsonify(sharing.needs_sharing())
+
+
+@main.route('/api/sharing/home', methods=['POST'])
+def api_sharing_home():
+    """Move a real copy to another deck that uses the card: ``{name, deck_id}``. Returns the new list."""
+    data = request.get_json(silent=True)
+    name = _str_field(data, 'name')
+    deck_id = data.get('deck_id') if isinstance(data, dict) else None
+    if not name or type(deck_id) is not int or not sharing.move_home(name, deck_id):
+        return jsonify({'error': 'That deck no longer uses this card. Reload the page.'}), 400
+    return jsonify(sharing.needs_sharing())
 
 
 @main.route('/api/decks/<int:deck_id>', methods=['PUT'])

@@ -316,6 +316,7 @@ async function loadDeckList() {
   const list = document.getElementById('deck-list');
   const count = document.getElementById('deck-count');
   const request = ++deckListRequest;
+  loadSharing();
 
   try {
     const decks = await apiFetch('/api/decks');
@@ -372,6 +373,7 @@ async function openDeck(deckId, opts = {}) {
   reloadMessage = '';
   document.getElementById('decks-page-header').classList.add('hidden');
   document.getElementById('deck-list').classList.add('hidden');
+  document.getElementById('sharing-panel').classList.add('hidden');
   document.getElementById('deck-panel').classList.add('hidden');
   document.getElementById('deck-loading').classList.remove('hidden');
   document.getElementById('finder-search').value = '';
