@@ -20,7 +20,7 @@ let pendingPrinting = null;     // {target, cardId, count}: a printing waiting f
 let lastClick = null;           // for isRepeatClick
 let keyboardClick = false;      // the last click came from the keyboard
 
-let finderTab = 'search';       // 'search' | 'recommended'
+let finderTab = 'search';       // 'search' | 'recommended' | 'favourites'
 let finderRequest = 0;
 let finderCards = null;         // the results on show; null when there are none to use
 let finderEmptyHtml = '';       // shown instead of an empty list
@@ -1054,6 +1054,11 @@ function initFinder(onClick) {
   results.addEventListener('click', onFinderClick);
   results.addEventListener('change', onFinderPrintingChange);
 
+  // A card whose heart was just removed stays until the list reloads, so a slip is easy to fix
+  document.addEventListener('favourite-changed', (e) => {
+    if (finderTab === 'favourites' && e.detail.favourite) refreshFinder();
+  });
+
   // Turning a tablet: a replacement stays in sight, anything else starts closed
   phoneLayout.addEventListener('change', () => {
     document.getElementById('deck-finder').classList.toggle('open', phoneLayout.matches && replacing !== null);
@@ -1100,7 +1105,7 @@ function setReplacing(row) {
   replacing = row ? targetOf(row) : null;
   document.getElementById('finder-count').value = '1';
   clearMessages();
-  if (row?.is_commander && finderTab !== 'search') {
+  if (row?.is_commander && finderTab === 'recommended') {
     finderTab = 'search';   // recommendations are for the 99
     finderCards = null;
   }
@@ -1119,7 +1124,7 @@ function choosingCommander() {
 /** The parts of the finder above its results. */
 function renderFinder() {
   if (!currentDeck) return;
-  if (!isCommanderDeck(currentDeck)) finderTab = 'search';
+  if (!isCommanderDeck(currentDeck) && finderTab === 'recommended') finderTab = 'search';
   const show = (id, visible) => document.getElementById(id).classList.toggle('hidden', !visible);
   const row = replacingRow();
 
@@ -1137,9 +1142,10 @@ function renderFinder() {
     const active = btn.dataset.finderTab === finderTab;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
+    if (btn.dataset.finderTab === 'recommended') btn.classList.toggle('hidden', !isCommanderDeck(currentDeck));
   });
-  show('finder-tabs', isCommanderDeck(currentDeck));
-  show('finder-search-controls', finderTab === 'search');
+  show('finder-search-controls', finderTab !== 'recommended');
+  show('finder-search', finderTab === 'search');
   show('finder-rec-controls', finderTab === 'recommended');
   show('finder-meta', finderTab === 'recommended');
   show('finder-legal-wrap', isCommanderDeck(currentDeck) && hasCommander(currentDeck) && !choosingCommander());
@@ -1157,11 +1163,12 @@ async function refreshFinder({ reset = false, force = false } = {}) {
   const listEl = document.getElementById('finder-results');
   if (!finderCards) {
     finderEmptyHtml = tab === 'search' ? 'Searching your collection…'
+      : tab === 'favourites' ? 'Loading your favourites…'
       : force ? 'Refreshing from EDHREC…' : 'Loading EDHREC top cards…';
     renderFinderResults();
   }
   try {
-    const results = await (tab === 'search' ? fetchSearch() : fetchRecommendations(force));
+    const results = await (tab === 'recommended' ? fetchRecommendations(force) : fetchSearch(tab === 'favourites'));
     if (request !== finderRequest) return;   // a newer request superseded this one
     finderCards = results.cards;
     finderEmptyHtml = results.emptyHtml;
@@ -1169,7 +1176,7 @@ async function refreshFinder({ reset = false, force = false } = {}) {
   } catch (e) {
     if (request !== finderRequest) return;
     finderCards = null;
-    finderEmptyHtml = `<span class="finder-error">${tab === 'search' ? 'Search failed' : 'Could not load recommendations'}: ${escHtml(e.message)}</span>`;
+    finderEmptyHtml = `<span class="finder-error">${{ search: 'Search failed', recommended: 'Could not load recommendations', favourites: 'Could not load your favourites' }[tab]}: ${escHtml(e.message)}</span>`;
   }
   renderFinderResults();
   if (reset) listEl.scrollTop = 0;
@@ -1180,17 +1187,19 @@ function finderParams(params) {
   return new URLSearchParams(params);
 }
 
-async function fetchSearch() {
-  const q = document.getElementById('finder-search').value.trim();
+async function fetchSearch(favourites = false) {
+  const q = favourites ? '' : document.getElementById('finder-search').value.trim();
   const legalOnly = document.getElementById('finder-legal-only').checked && !choosingCommander();
   const params = { q, deck_id: String(currentDeckId) };
   if (!legalOnly) params.all = '1';
+  if (favourites) params.favourites = '1';
   const cards = await apiFetch(`/api/collection/search?${finderParams(params)}`);
 
   const identity = currentDeck?.commander_color_identity;
   const note = legalOnly && isCommanderDeck(currentDeck) && identity
     ? ` (Showing only ${escHtml(_identityLabel(identity))} legal cards for this commander.)` : '';
-  const emptyHtml = (q ? `No collection cards match "${escHtml(q)}".`
+  const emptyHtml = (favourites ? 'No favourites to show. Press ♡ on a card to add it here.'
+    : q ? `No collection cards match "${escHtml(q)}".`
     : 'No cards in your collection. Import or add cards first, then build here.') + note;
   return { cards, emptyHtml };
 }
@@ -1271,6 +1280,7 @@ function renderFinderCard(r, idx) {
           <span class="deck-card-row-type">${facts.join(' • ')}</span>
         </span>
       </button>
+      ${favouriteButton(r.name)}
       ${action}
       <div class="finder-card-more">${printingHtml}${r.rank ? renderRecStats(r) : ''}</div>
     </div>`;

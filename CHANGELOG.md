@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-28: Favourites
+
+### Added
+- **♥ Favourites.** Mark a card with the heart on the Collection page, in the card window or in the card finder. A favourite covers every printing of the card and is shared by all decks.
+- **♥ Favourites tab** in the card finder, with the favourites in the commander's colours. Untick **Legal only** for the rest. Decks without a commander show all of them.
+- **♥ Favourites** in the deck filter on the Collection page.
+- New `favourites` table (created automatically), new endpoints `GET` and `POST /api/favourites`, and `favourites=1` for `/api/collection/search`.
+
+### Changed
+- In spreadsheet view, the foil and printings badges are below the card name.
+
 ## 2026-12-27: Needs sharing
 
 ### Added

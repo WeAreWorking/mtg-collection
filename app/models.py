@@ -231,6 +231,13 @@ class CardHome(db.Model):
     rank = db.Column(db.Integer, nullable=False)
 
 
+class Favourite(db.Model):
+    """A card marked with ♥. By name, so it covers every printing and outlives re-imports."""
+    __tablename__ = 'favourites'
+
+    name = db.Column(db.String(200), primary_key=True)
+
+
 class EdhrecCache(db.Model):
     """Cached EDHREC commander page (flattened card list as JSON)."""
     __tablename__ = 'edhrec_cache'

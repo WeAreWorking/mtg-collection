@@ -380,6 +380,29 @@ code {
   flex-wrap: wrap;
 }
 
+/* ── Favourites ────────────────────────────────────────────────────────────── */
+.favourite-btn {
+  flex-shrink: 0;
+  padding: 0 0.3rem;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 1.15rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.favourite-btn:hover, .favourite-btn[aria-pressed="true"] { color: var(--pink); }
+.favourite-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+.card-tile-favourite {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+}
+
 /* ── Badges ────────────────────────────────────────────────────────────────── */
 .badge {
   font-size: 0.72rem;
@@ -519,7 +542,8 @@ code {
   color: #fff;
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  flex-wrap: wrap;   /* badges go below the name */
+  gap: 0.2rem 0.4rem;
   white-space: nowrap;
   overflow: hidden;
   max-width: 100%;
@@ -528,7 +552,8 @@ code {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
+  flex: 1 0 calc(100% - 2.2rem);   /* the rest of the line, next to the heart */
+  max-width: calc(100% - 2.2rem);
 }
 .table-card-name:hover {
   color: var(--cyan);

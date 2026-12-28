@@ -14,7 +14,7 @@ from . import scryfall as scryfall_client
 from . import sharing
 from .deck_edit import (COPIES_SQL, WUBRG, DeckEditError, color_identity_legal, deck_view, first_known,
                         get_commander_identity, is_commander_deck, is_land, owned_allows_many, parse_color_identity)
-from .models import Card, Deck, DeckCard
+from .models import Card, Deck, DeckCard, Favourite
 
 main = Blueprint('main', __name__)
 
@@ -109,7 +109,7 @@ def api_collection():
         rarity    common | uncommon | rare | mythic
         foil      true | false
         storage   storage-location substring
-        in_deck   shared (in 2+ decks) | unassigned (in no deck) |
+        in_deck   shared (in 2+ decks) | unassigned (in no deck) | favourites |
                   deck:<id> | storage:<exact location>
         sort      name | price | quantity | cmc | rarity | added_at (default name)
         order     asc | desc (default asc)
@@ -160,6 +160,8 @@ def api_collection():
         query = query.filter(Card.name.in_(shared_names))
     elif in_deck == 'unassigned':
         query = query.filter(~Card.name.in_(db.select(DeckCard.name).distinct()))
+    elif in_deck == 'favourites':
+        query = query.filter(Card.name.in_(db.select(Favourite.name)))
     elif in_deck.startswith('storage:'):
         query = query.filter(Card.storage_location == in_deck.split(':', 1)[1])
     elif in_deck.startswith('deck:') or in_deck.isdigit():
@@ -602,6 +604,30 @@ def api_deck_delete(deck_id):
     return jsonify({'success': True})
 
 
+@main.route('/api/favourites')
+def api_favourites():
+    """Names of the favourite cards, including any you no longer own."""
+    return jsonify([f.name for f in Favourite.query.order_by(Favourite.name)])
+
+
+@main.route('/api/favourites', methods=['POST'])
+def api_favourites_edit():
+    """Mark or unmark a card you own: ``{name, favourite: true | false}``."""
+    data = request.get_json(silent=True)
+    name = _str_field(data, 'name')
+    favourite = data.get('favourite') if isinstance(data, dict) else None
+    if not name or not isinstance(favourite, bool):
+        return jsonify({'error': 'A card name and favourite (true or false) are required.'}), 400
+    if not favourite:
+        Favourite.query.filter_by(name=name).delete()
+    elif not Card.query.filter_by(name=name).first():
+        return jsonify({'error': f'"{name}" is not in your collection.'}), 400
+    else:
+        db.session.merge(Favourite(name=name))
+    db.session.commit()
+    return jsonify({'name': name, 'favourite': favourite})
+
+
 @main.route('/api/sharing')
 def api_sharing():
     """Cards that more decks use than I own copies of, with the decks holding the real ones."""
@@ -972,8 +998,9 @@ def api_collection_search():
     ``q`` matches name or type line. With ``deck_id`` an empty ``q`` browses
     the collection, and in a Commander deck with a commander set only cards
     within its colour identity are returned (``all=1`` disables this).
-    Returns at most 60 names, in name order; ``lands_first=1`` puts lands
-    before the rest.
+    ``favourites=1`` returns only favourites. Returns names in name order, at
+    most 60 unless they are favourites; ``lands_first=1`` puts lands before
+    the rest.
 
     Each entry also has ``allows_many`` (a Commander deck may hold several),
     ``in_deck`` (copies in any section of ``deck_id``, else 0) and
@@ -983,6 +1010,7 @@ def api_collection_search():
     q = request.args.get('q', '').strip()
     deck_id = request.args.get('deck_id', '').strip()
     show_all = _flag_arg('all')
+    favourites = _flag_arg('favourites')
     target_deck = None
     if deck_id and deck_id.isdigit():
         target_deck = db.session.get(Deck, int(deck_id))
@@ -997,6 +1025,8 @@ def api_collection_search():
         commander_identity = get_commander_identity(target_deck)
 
     query = Card.query
+    if favourites:
+        query = query.filter(Card.name.in_(db.select(Favourite.name)))
     if q:
         like = f'%{q}%'
         query = query.filter(or_(Card.name.ilike(like), Card.type_line.ilike(like)))
@@ -1009,7 +1039,7 @@ def api_collection_search():
         # In SQL, so that the row limit doesn't cut off lands late in the alphabet.
         # Spaces around both sides match the word only, like deck_edit.is_land.
         sort.insert(0, db.case(((' ' + Card.type_line + ' ').like('% Land %'), 0), else_=1))
-    cards = query.order_by(*sort).limit(400).all()
+    cards = query.order_by(*sort).limit(None if favourites else 400).all()
 
     grouped = {}
     order = []
@@ -1079,7 +1109,7 @@ def api_collection_search():
             'printings_count': len(printings),
             'printings': printings,
         })
-        if len(results) >= 60:
+        if len(results) >= 60 and not favourites:
             break
 
     return jsonify(results)

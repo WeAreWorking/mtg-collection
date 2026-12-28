@@ -263,7 +263,7 @@ function renderCardModal(card, scryfallCard) {
       ${imageSectionHtml}
       <div class="modal-info">
         <div>
-          <div class="modal-name">${escHtml(name)}</div>
+          <div class="modal-name">${escHtml(name)} ${favouriteButton(name)}</div>
           <div class="modal-type">${escHtml(typeLine)}</div>
           ${manaCost ? `<div class="modal-mana">${formatManaCost(manaCost)}</div>` : ''}
           ${printingsCount > 1 ? `<div style="margin-top:0.4rem;"><span class="badge badge-qty">×${totalQty} • ${printingsCount} printings</span></div>` : ``}
@@ -540,6 +540,7 @@ async function populateDeckFilter() {
 
     let html = `
       <option value="">All Decks, Boxes &amp; Pool</option>
+      <option value="favourites">♥ Favourites</option>
       <optgroup label="SORTING System">
         <option value="shared">⚡ SORTING Shared (2+ decks)</option>
         <option value="unassigned">📦 Binder / Unassigned</option>
@@ -1139,6 +1140,7 @@ function renderGrid(data) {
           <td class="text-center"><span class="badge badge-qty">×${card.quantity}</span></td>
           <td>
             <div class="table-card-name" title="${escHtml(card.name)}">
+              ${favouriteButton(card.name)}
               <span class="table-card-name-text">${escHtml(card.name)}</span>
               ${card.foil ? '<span class="badge badge-foil" title="Foil">✦</span>' : ''}
               ${printingsBadge}
@@ -1187,6 +1189,7 @@ function renderGrid(data) {
           <div class="card-tile-select" style="position:absolute; top:6px; left:6px; z-index:2;">
             <input type="checkbox" class="bulk-select" data-name="${escHtml(card.name)}" ${bulkSelected.has(card.name) ? 'checked' : ''} title="Select for bulk edit, add to deck or remove" onclick="event.stopPropagation()" style="transform:scale(1.3); accent-color:var(--accent); background:rgba(0,0,0,0.5);" />
           </div>
+          ${favouriteButton(card.name, 'card-tile-favourite')}
           <img src="${card.image_uri || ''}"
                alt="${escHtml(card.name)}"
                loading="lazy"
