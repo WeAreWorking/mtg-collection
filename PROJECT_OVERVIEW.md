@@ -20,18 +20,21 @@ Deck sites (Archidekt, Moxfield) are built around decklists, not physical copies
 | --- | --- | --- |
 | `cards` (`Card`) | printing + finish + storage location | `quantity` counts copies. Card data (oracle text, colour identity, images, prices) is cached from Scryfall. |
 | `decks` (`Deck`) | deck | `format` drives the expected size: Commander 100, Draft/Sealed 40, everything else 60. |
-| `deck_cards` (`DeckCard`) | card per deck section | Linked to the collection **by name**, not by row, so any owned printing satisfies the slot. Flags: `is_commander`, `is_sideboard`. |
+| `deck_cards` (`DeckCard`) | printing + finish per deck section | Linked to the collection **by name**, not by row, so any owned printing satisfies the slot. The printing and `foil` say which one the deck shows. Flags: `is_commander`, `is_sideboard`. |
 | `edhrec_cache` (`EdhrecCache`) | EDHREC commander page | Flattened card list as JSON plus fetch time. |
 
 Rules:
 
 - A deck can only contain names that exist in `cards`.
-- Removing a card from a deck never changes `cards`.
+- Editing a deck never changes `cards`.
+- A Commander deck holds one of each card over all sections, except basic lands and cards whose text allows more. Imported decks aren't checked.
 - In Commander decks, a card can only enter the mainboard (when added, moved from the sideboard, or demoted from commander) if it fits the commanders' colour identity.
 - Deleting the last copy of a name from `cards` deletes its `deck_cards` rows.
 - Deck size counts commander + mainboard; the sideboard is shown separately.
 
 Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/__init__.py` adds columns that were introduced after a database was created. Card condition is not tracked: `cards.condition` is kept only so older databases load, and `_merge_condition_rows()` merges rows that differed only by condition, once.
+
+`deck_cards.foil` is added the same way. Older rows didn't record a finish, so a card is marked foil only if every owned copy of that printing is foil. `_merge_deck_rows()` then combines rows with the same printing, finish and section; totals stay the same.
 
 ---
 
@@ -50,9 +53,17 @@ Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/
 
 ### Decks
 
-- **＋ New Deck** creates an empty deck (Commander by default). The builder searches only your collection and lets you pick the printing shown in the deck.
-- **Commander colour identity:** once a commander is set (partners are combined), the builder only lists cards whose colour identity fits, and the API rejects others. Identity comes from Scryfall data cached on each card.
-- **⭐ Recommendations:** `GET /api/decks/<id>/recommendations` loads the commander's EDHREC page (`json.edhrec.com`; partner pairs supported) and keeps cards you own that fit the colour identity and aren't already in the deck. The default ranking is **inclusion %**: the share of that commander's EDHREC decks running the card (`num_decks / potential_decks`), as on EDHREC's *Top Cards* list. Other sorts: synergy, deck count, name. You can filter by EDHREC list (Top Cards, High Synergy Cards, Creatures…). Rows marked `⚡ in N decks` are already used elsewhere, so they would join the Pool.
+- **＋ New Deck** creates an empty deck (Commander by default) and opens it in Edit Deck.
+- **Viewing** a deck has no controls that change it. A Commander deck without a commander shows a prompt to set one.
+- **✏️ Edit Deck** shows the deck beside a finder (a sheet from the bottom on narrow screens). There is one row per printing, finish and section, with rows of the same card under one heading. Each has − / +, 👑, 📦, ✕, ⇄ replace and, if you own a printing other than the one it uses, a printing menu.
+- **Replacing** is one request: the new card takes the old one's section, or the swap is refused and nothing changes. For a land, the finder lists lands first.
+- **Finder:** searches only your collection. It opens on **⭐ Recommended** if the deck has a commander, otherwise on **Search**. Cards already in the deck, and cards other decks use, are labelled.
+- **Delete deck** is at the bottom of Edit Deck. Its confirmation starts on No, and it can't be undone.
+- **Undo:** a card change saves at once and shows a pop-up for 15 seconds, on every page. Quick − / + on one row share a pop-up. Bulk **Add to deck** and deck imports have none.
+- **Commander colour identity:** once a commander is set (partners are combined), the finder lists only cards whose colour identity fits (untick **Legal only** to see the rest), and the API rejects others. Cards that no longer fit after the commander changes stay in the deck and are flagged. Identity comes from Scryfall data cached on each card.
+- **⭐ Recommended:** `GET /api/decks/<id>/recommendations` loads the commander's EDHREC page (`json.edhrec.com`; partner pairs supported) and keeps cards you own that fit the colour identity and aren't already in the deck. The default ranking is **inclusion %**: the share of that commander's EDHREC decks running the card (`num_decks / potential_decks`), as on EDHREC's *Top Cards* list. Other sorts: synergy, deck count, name. You can filter by EDHREC list (Top Cards, High Synergy Cards, Creatures…). Rows marked `⚡ in N decks` are already used elsewhere, so they would join the Pool.
+
+How changes work (`deck_edit.py`): a **slot** is card name + printing + finish + section, with one row each. Every edit is a list of **deltas**, signed numbers of copies on slots, and its response returns them as `change`. `undo.js` keeps them in the tab's `sessionStorage`, and `POST /api/decks/<id>/undo` applies the opposite. So changes can be undone in any order, except when a later one used up the copies: then the later one has to be undone first. A card that has left the collection can't come back. On the Decks page, edits and undos run one at a time in click order.
 
 ### Import
 
@@ -62,6 +73,8 @@ Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/
 - Any row saved as a different printing than requested is reported. If Scryfall can't be reached the import stops and saves nothing (`ScryfallUnavailable`).
 - Deck text: `Commander` / `Deck` / `Sideboard` / `Maybeboard` headers and Archidekt category tags set the section; maybeboard cards and cards whose primary category is `{noDeck}` are skipped.
 - Archidekt URLs are read through Archidekt's public deck API; categories the owner excluded from the deck are skipped. A deck that can't be fetched returns an error.
+- If no card in a decklist can be found, no deck is created and the cards are listed. If some are found, the deck is created and the rest are listed.
+- After a successful import, the form is cleared for the next one, except fields changed in the meantime.
 - Cards are resolved with Scryfall's bulk `/cards/collection` endpoint (75 per request, duplicates sent once, paced to 2 requests per second, 429 retry; an unknown set + collector number is retried by name + set), with single-card lookups as a fallback.
 
 ### Pricing
@@ -76,6 +89,7 @@ Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/
 - **Load from Local Collection** opens a selection list of database decks; already-loaded decks are skipped.
 - Slot *N* is palette colour *N* (48 colours). A new deck takes the first free slot, so removing a deck frees its colour; decks are listed in slot order. Beyond 48 decks, colours are reused as half-marks.
 - Results: every card with its decks and stripe preview, Pool-only and not-yet-marked filters, overlap matrix, SCRY-Mode (one card at a time), CSV, print and JSON backup.
+- A loaded deck is a copy. Later deck edits appear only after the deck is removed and loaded again.
 - State is stored in the browser's `localStorage`, not the database. Use JSON export to move it between browsers.
 
 ---
@@ -86,6 +100,8 @@ Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/
 | --- | --- |
 | Separate `Card` and `DeckCard` | Physical copies exist independently of decks; many decks can list the same card without duplicating inventory. |
 | Match decks to the collection by name | Any printing is interchangeable in a deck, which is what makes a shared Pool work. |
+| Save each deck edit, with a short undo | No draft to save or lose; a swap or removal takes one step and no confirmation. |
+| Undo by applying the opposite | Later changes are kept, and the server doesn't need a history. |
 | Colour identity from Scryfall | Enforces Commander deck-building rules from locally cached data. |
 | EDHREC for recommendations, cached | Popularity data only EDHREC has; caching keeps the builder fast and usable offline with the last fetched data. |
 | SQLite, Flask, vanilla JS | Single-user, self-hosted, no build step; easy to run on a NAS in Docker. |

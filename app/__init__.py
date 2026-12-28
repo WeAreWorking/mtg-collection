@@ -29,6 +29,7 @@ def create_app():
         _migrate_columns()
         _merge_condition_rows()
         _rename_reversible_cards()
+        _merge_deck_rows()   # last: a filled-in finish or a new name can make two rows the same
 
     return app
 
@@ -86,6 +87,19 @@ def _rename_reversible_cards():
         print(f'Migration notice (reversible cards): {e}')
 
 
+def _merge_deck_rows():
+    """Merge deck rows for the same printing, finish and section. Does nothing when there are none."""
+    from .deck_edit import merge_duplicate_rows
+    try:
+        merged = merge_duplicate_rows()
+        db.session.commit()
+        if merged:
+            print(f'Merged {merged} repeated deck row(s).')
+    except Exception as e:
+        db.session.rollback()
+        print(f'Migration notice (deck row merge): {e}')
+
+
 def _migrate_columns():
     """Add columns introduced after a database was created.
 
@@ -131,6 +145,24 @@ def _migrate_columns():
             except Exception:
                 pass
             conn.commit()
+
+            # DeckCard.foil. One transaction: the backfill only runs on the start
+            # that adds the column, so a failure must undo the column too.
+            try:
+                foil_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(deck_cards)")).fetchall()}
+                if foil_cols and 'foil' not in foil_cols:
+                    conn.exec_driver_sql("BEGIN")   # SQLite's driver does not open one for ALTER
+                    conn.execute(text("ALTER TABLE deck_cards ADD COLUMN foil BOOLEAN NOT NULL DEFAULT 0"))
+                    # Foil only when every owned copy of that printing is foil
+                    conn.execute(text(
+                        "UPDATE deck_cards SET foil = 1 WHERE scryfall_id IN "
+                        "(SELECT scryfall_id FROM cards WHERE scryfall_id IS NOT NULL "
+                        "GROUP BY scryfall_id HAVING MIN(foil) = 1)"
+                    ))
+                    conn.commit()
+            except Exception as e:
+                conn.rollback()
+                print(f"Migration notice (deck card finish): {e}")
     except Exception as e:
         print(f"Migration notice: {e}")
 

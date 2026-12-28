@@ -35,6 +35,7 @@ import unicodedata
 
 import requests
 from . import db
+from .deck_edit import merge_duplicate_rows
 from .models import Card, Deck, DeckCard
 from . import scryfall
 
@@ -663,6 +664,14 @@ def import_deck(
     card_map = scryfall.lookup_cards_bulk(all_entries)
     found = {id(entry): _resolve_card(entry, card_map) for entry in all_entries}
 
+    def _not_found(entry):
+        return f"Not found: {entry['quantity']}x {_entry_label(entry)}"
+
+    if not any(found.values()):
+        # An empty deck would be no use, and importing the corrected list would make a second one
+        return {'deck_id': None, 'imported': 0, 'skipped': len(all_entries),
+                'errors': [_not_found(entry) for entry in all_entries]}
+
     deck = Deck(name=deck_name, format=deck_format, description=description)
     db.session.add(deck)
     db.session.flush()
@@ -679,7 +688,7 @@ def import_deck(
             card_data = found[id(entry)]
             if card_data is None:
                 skipped += 1
-                errors.append(f"Not found: {entry['quantity']}x {_entry_label(entry)}")
+                errors.append(_not_found(entry))
                 continue
             note = _substitution(entry, card_data)
             if note:
@@ -698,6 +707,7 @@ def import_deck(
                 mana_cost=card_data.get('mana_cost'),
                 colors=card_data.get('colors'),
                 color_identity=card_data.get('color_identity'),
+                foil=bool(entry.get('foil')),
             )
             db.session.add(deck_card)
 
@@ -729,6 +739,7 @@ def import_deck(
     _process_section(sections['commander'], is_commander=True)
     _process_section(sections['mainboard'])
     _process_section(sections['sideboard'], is_sideboard=True)
+    merge_duplicate_rows(deck.id)   # a decklist can repeat a line
 
     db.session.commit()
     return {

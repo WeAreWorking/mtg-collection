@@ -1,14 +1,18 @@
 from datetime import datetime
+from functools import wraps
 
 from flask import Blueprint, jsonify, render_template, request, redirect, url_for
-from sqlalchemy import or_
+from sqlalchemy import or_, text
 from sqlalchemy.exc import OperationalError
 
 from . import db
+from . import deck_edit
 from . import edhrec as edhrec_client
 from . import importer
 from . import pricing
 from . import scryfall as scryfall_client
+from .deck_edit import (COPIES_SQL, WUBRG, DeckEditError, color_identity_legal, deck_view, first_known,
+                        get_commander_identity, is_commander_deck, is_land, owned_allows_many, parse_color_identity)
 from .models import Card, Deck, DeckCard
 
 main = Blueprint('main', __name__)
@@ -50,74 +54,16 @@ def _str_field(data, key):
     return value.strip() if isinstance(value, str) else ''
 
 
+def _flag_arg(name):
+    """True when the query parameter is switched on."""
+    return request.args.get(name, '').strip().lower() in ('1', 'true', 'yes')
+
+
 def _to_int(value, default=None):
     try:
         return int(value)
     except (TypeError, ValueError):
         return default
-
-
-_WUBRG = ('W', 'U', 'B', 'R', 'G')
-
-
-def _parse_color_identity(value):
-    """Parse "W,U" / ["W","U"] / None into a set of WUBRG letters."""
-    if value is None:
-        return set()
-    if isinstance(value, (list, tuple, set)):
-        parts = list(value)
-    else:
-        parts = str(value).split(',')
-    result = set()
-    for p in parts:
-        c = str(p).strip().upper()
-        if c in _WUBRG:
-            result.add(c)
-    return result
-
-
-def _get_commander_identity(deck):
-    """Commander colour identity set for a Deck, or None if no commander set."""
-    try:
-        return deck.commander_color_identity()
-    except Exception:
-        # Fallback for databases created before DeckCard.color_identity existed
-        cmds = DeckCard.query.filter_by(deck_id=deck.id, is_commander=True).all()
-        if not cmds:
-            return None
-        identity = set()
-        for dc in cmds:
-            col = Card.query.filter_by(name=dc.name).first()
-            if col is not None and col.color_identity:
-                identity.update(_parse_color_identity(col.color_identity))
-            elif dc.colors:
-                identity.update(_parse_color_identity(dc.colors))
-        return identity
-
-
-def _deck_card_identity(dc):
-    """Colour identity of a DeckCard: stored value, else the collection row, else its colours."""
-    if (dc.color_identity or '').strip():
-        return _parse_color_identity(dc.color_identity)
-    col = Card.query.filter_by(name=dc.name).first()
-    if col is not None and col.color_identity is not None:
-        return _parse_color_identity(col.color_identity)
-    return _parse_color_identity(dc.colors)
-
-
-def _is_commander_deck(deck):
-    try:
-        return deck.is_commander_format()
-    except Exception:
-        fmt = (deck.format or '').strip().lower()
-        return 'commander' in fmt or 'edh' in fmt or not fmt or fmt.isdigit()
-
-
-def _color_identity_legal(card_identity, commander_identity):
-    """True when card_identity is a subset of commander_identity (colourless ⊆ anything)."""
-    if commander_identity is None:
-        return True
-    return set(card_identity or set()).issubset(set(commander_identity or set()))
 
 
 # ── Page routes ───────────────────────────────────────────────────────────────
@@ -191,7 +137,7 @@ def api_collection():
     for c in (part.strip().upper() for part in color.split(',') if part.strip()):
         if c == 'C':
             query = query.filter(or_(Card.color_identity.is_(None), Card.color_identity == ''))
-        elif c in _WUBRG:
+        elif c in WUBRG:
             query = query.filter(Card.color_identity.contains(c))
     if set_code:
         query = query.filter(Card.set_code == set_code)
@@ -641,10 +587,9 @@ def api_deck_create():
 
 @main.route('/api/decks/<int:deck_id>')
 def api_deck_detail(deck_id):
-    """Deck summary plus every DeckCard."""
+    """Deck summary plus every DeckCard with its owned printings."""
     deck = Deck.query.get_or_404(deck_id)
-    cards = DeckCard.query.filter_by(deck_id=deck_id).all()
-    return jsonify({**deck.to_dict(), 'cards': [c.to_dict() for c in cards]})
+    return jsonify({**deck.to_dict(), 'cards': deck_view(deck)})
 
 
 @main.route('/api/decks/<int:deck_id>', methods=['DELETE'])
@@ -679,153 +624,163 @@ def api_deck_edit(deck_id):
     return jsonify(deck.to_dict())
 
 
+def _deck_edit_route(view):
+    """Run a deck edit as one transaction; a refused edit changes nothing and answers in JSON.
+
+    The view gets the Deck, and the DeckCard if the URL names one. For a DeckCard
+    the body may hold ``expect``, the row as the page shows it.
+    """
+    @wraps(view)
+    def wrapper(deck_id, card_id=None):
+        try:
+            # Lock before reading, so two edits at the same moment can't both use the same copy
+            db.session.execute(text('BEGIN IMMEDIATE'))
+            args = [db.session.get(Deck, deck_id)]
+            if args[0] is None:
+                raise DeckEditError('That deck no longer exists.', 'not_found', 404)
+            if card_id is not None:
+                args.append(DeckCard.query.filter_by(id=card_id, deck_id=deck_id).first())
+                if args[1] is None:
+                    raise DeckEditError('That card is no longer in the deck.', 'not_found', 404)
+                data = _json_body()
+                if 'expect' in data:
+                    deck_edit.check_expected(args[1], data['expect'])
+            response = view(*args)
+            db.session.commit()
+            return response
+        except DeckEditError as err:
+            db.session.rollback()
+            return jsonify({'error': err.message, 'code': err.code, **err.details}), err.status
+        except (OverflowError, UnicodeEncodeError):
+            # Numbers and text that Python accepts but the database can't hold
+            db.session.rollback()
+            return jsonify({'error': 'That number or text is not valid.', 'code': 'bad_value'}), 400
+        except OperationalError as err:
+            if 'locked' not in str(err.orig).lower():
+                raise
+            db.session.rollback()
+            return jsonify({'error': 'The collection is busy. Try again in a few seconds.', 'code': 'busy'}), 503
+    return wrapper
+
+
+def _json_body():
+    """The JSON object in the request; {} when it is missing or something else."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def _collection_row(data):
+    """The Card named by ``collection_card_id``."""
+    card_id = _to_int(data.get('collection_card_id'))
+    card = db.session.get(Card, card_id) if card_id is not None else None
+    if card is None:
+        raise DeckEditError('That card is not in your collection.', 'unknown_card')
+    return card
+
+
+def _count_field(data):
+    """``count`` from the body, default 1. Numbers that aren't whole are refused, not rounded."""
+    value = data.get('count', 1)
+    count = None if isinstance(value, (bool, float)) else _to_int(value)
+    if count is None:
+        raise DeckEditError('Count must be a whole number.', 'count')
+    return count
+
+
 @main.route('/api/decks/<int:deck_id>/cards', methods=['POST'])
-def api_deck_card_add(deck_id):
+@_deck_edit_route
+def api_deck_card_add(deck):
     """Add an owned card to a deck.
 
     Body: ``{name, quantity?, is_commander?, is_sideboard?, collection_card_id?}``.
-    ``collection_card_id`` pins the printing (set, art) shown in the deck. Cards
-    not in the collection are rejected, and in Commander decks non-commander
-    cards must fit the commander's colour identity. Adding a card already in
-    the same section increases its quantity.
+    ``collection_card_id`` pins the printing and finish. Cards not in the
+    collection are rejected, and Commander decks also check the colour identity
+    and allow one copy of most cards. Copies join the row of the same printing.
     """
-    deck = Deck.query.get_or_404(deck_id)
-    data = request.get_json() or {}
-    name = (data.get('name') or '').strip()
+    data = _json_body()
+    name = _str_field(data, 'name')
 
     # A pinned printing takes precedence over the name
-    col_card = None
+    card = None
     printing_id = _to_int(data.get('collection_card_id') or data.get('printing_id'))
     if printing_id is not None:
-        col_card = db.session.get(Card, printing_id)
-    if col_card is None and name:
-        col_card = Card.query.filter_by(name=name).order_by(Card.id).first()
-    if col_card is None:
+        card = db.session.get(Card, printing_id)
+    pinned = card is not None
+    if card is None and name:
+        card = Card.query.filter_by(name=name).order_by(Card.id).first()
+    if card is None:
         if not name:
-            return jsonify({'error': 'Card name required'}), 400
-        return jsonify({'error': f'"{name}" is not in your collection. Decks can only use cards you own.'}), 400
-    name = col_card.name
+            raise DeckEditError('Card name required', 'unknown_card')
+        raise DeckEditError(f'"{name}" is not in your collection. Decks can only use cards you own.', 'unknown_card')
 
-    qty = max(1, _to_int(data.get('quantity'), 1))
     is_cmd = bool(data.get('is_commander', False))
     is_sb = bool(data.get('is_sideboard', False)) and not is_cmd
-
-    # Colour identity applies to the 99; commanders define the identity themselves.
-    if _is_commander_deck(deck) and not is_cmd:
-        commander_identity = _get_commander_identity(deck)
-        card_identity = _parse_color_identity(col_card.color_identity)
-        if not _color_identity_legal(card_identity, commander_identity):
-            allowed = ', '.join(sorted(commander_identity)) or 'colourless'
-            card_id_str = ', '.join(sorted(card_identity)) or 'colourless'
-            return jsonify({
-                'error': f'"{name}" ({card_id_str}) is not legal in this deck — commander colour identity is {allowed}.',
-                'code': 'color_identity',
-                'card_color_identity': sorted(card_identity),
-                'commander_color_identity': sorted(commander_identity),
-            }), 400
-
-    printing = {
-        'scryfall_id': col_card.scryfall_id,
-        'set_code': col_card.set_code,
-        'image_uri': col_card.image_uri,
-        'type_line': col_card.type_line,
-        'mana_cost': col_card.mana_cost,
-        'colors': col_card.colors,
-        'color_identity': col_card.color_identity,
-    }
-
-    existing = DeckCard.query.filter_by(deck_id=deck_id, name=name, is_commander=is_cmd, is_sideboard=is_sb).first()
-    if existing:
-        existing.quantity += qty
-        for field, value in printing.items():
-            if value is not None:
-                setattr(existing, field, value)
-        db.session.commit()
-        return jsonify(existing.to_dict())
-
-    dc = DeckCard(deck_id=deck_id, name=name, quantity=qty, is_commander=is_cmd, is_sideboard=is_sb, **printing)
-    db.session.add(dc)
-    db.session.commit()
-    return jsonify(dc.to_dict()), 201
+    qty = _to_int(data.get('quantity'), 1)
+    row, change, created = deck_edit.add_card(deck, card, qty, is_cmd, is_sb, pinned)
+    return jsonify({**row.to_dict(), 'change': change}), 201 if created else 200
 
 
 @main.route('/api/decks/<int:deck_id>/cards/<int:card_id>', methods=['PUT'])
-def api_deck_card_edit(deck_id, card_id):
-    """Change a deck card's quantity (0 removes it) or its section.
+@_deck_edit_route
+def api_deck_card_edit(deck, dc):
+    """Change a deck card's quantity (0 removes it), section or printing.
 
-    Body: ``{quantity?, is_commander?, is_sideboard?}``. Moving a card into the
-    mainboard of a Commander deck is rejected if it is outside the colour
-    identity of the remaining commanders.
+    Body: ``{quantity?, is_commander?, is_sideboard?, collection_card_id?, count?}``.
+    ``collection_card_id`` is another owned printing of the same card, given to
+    ``count`` copies (default 1). Moving a card into the mainboard of a
+    Commander deck is rejected if it is outside the colour identity of the
+    remaining commanders.
     """
-    dc = DeckCard.query.filter_by(id=card_id, deck_id=deck_id).first_or_404()
-    data = request.get_json() or {}
-
+    data = _json_body()
+    quantity = None
     if 'quantity' in data:
-        q = _to_int(data['quantity'])
-        if q is None:
-            return jsonify({'error': 'Quantity must be a whole number'}), 400
-        if q <= 0:
-            db.session.delete(dc)
-            db.session.commit()
-            return jsonify({'deleted': True})
-        dc.quantity = q
+        quantity = _to_int(data['quantity'])
+        if quantity is None:
+            raise DeckEditError('Quantity must be a whole number', 'quantity')
 
     # Target section after this edit (commander takes precedence over sideboard)
-    new_cmd = bool(data['is_commander']) if 'is_commander' in data else dc.is_commander
-    new_sb = (bool(data['is_sideboard']) if 'is_sideboard' in data else dc.is_sideboard) and not new_cmd
+    is_cmd = bool(data.get('is_commander', dc.is_commander))
+    is_sb = bool(data.get('is_sideboard', dc.is_sideboard)) and not is_cmd
 
-    # A card entering the mainboard (from the sideboard, or a demoted commander)
-    # must fit the colour identity of the commanders that remain.
-    entering_mainboard = not new_cmd and not new_sb and (dc.is_commander or dc.is_sideboard)
-    if entering_mainboard:
-        deck = db.session.get(Deck, deck_id)
-        if deck is not None and _is_commander_deck(deck):
-            other_cmds = DeckCard.query.filter(
-                DeckCard.deck_id == deck_id,
-                DeckCard.is_commander.is_(True),
-                DeckCard.id != card_id,
-            ).all()
-            if other_cmds:
-                remaining_identity = set()
-                for other in other_cmds:
-                    remaining_identity |= _deck_card_identity(other)
-                card_identity = _deck_card_identity(dc)
-                if not _color_identity_legal(card_identity, remaining_identity):
-                    allowed = ', '.join(sorted(remaining_identity)) or 'colourless'
-                    return jsonify({
-                        'error': f'"{dc.name}" is not legal in the mainboard: commander colour identity is {allowed}.',
-                        'code': 'color_identity',
-                    }), 400
+    card, count = None, 1
+    if 'collection_card_id' in data:
+        card, count = _collection_row(data), _count_field(data)
 
-    # Moving into a section that already holds this card merges the two rows
-    if (new_cmd, new_sb) != (bool(dc.is_commander), bool(dc.is_sideboard)):
-        target = DeckCard.query.filter(
-            DeckCard.deck_id == deck_id,
-            DeckCard.name == dc.name,
-            DeckCard.is_commander == new_cmd,
-            DeckCard.is_sideboard == new_sb,
-            DeckCard.id != dc.id,
-        ).first()
-        if target is not None:
-            target.quantity = (target.quantity or 0) + (dc.quantity or 0)
-            db.session.delete(dc)
-            db.session.commit()
-            return jsonify({**target.to_dict(), 'merged_from': card_id})
-
-    dc.is_commander = new_cmd
-    dc.is_sideboard = new_sb
-
-    db.session.commit()
-    return jsonify(dc.to_dict())
+    card_id = dc.id
+    row, change, merged = deck_edit.edit_card(deck, dc, quantity, is_cmd, is_sb, card, count)
+    if row is None:
+        return jsonify({'deleted': True, 'change': change})
+    result = {**row.to_dict(), 'change': change}
+    if merged:
+        result['merged_from'] = card_id
+    return jsonify(result)
 
 
 @main.route('/api/decks/<int:deck_id>/cards/<int:card_id>', methods=['DELETE'])
-def api_deck_card_delete(deck_id, card_id):
+@_deck_edit_route
+def api_deck_card_delete(deck, dc):
     """Remove a card from a deck (the collection is unchanged)."""
-    dc = DeckCard.query.filter_by(id=card_id, deck_id=deck_id).first_or_404()
-    db.session.delete(dc)
-    db.session.commit()
-    return jsonify({'success': True})
+    _, change, _ = deck_edit.edit_card(deck, dc, 0, dc.is_commander, dc.is_sideboard)
+    return jsonify({'success': True, 'change': change})
+
+
+@main.route('/api/decks/<int:deck_id>/cards/<int:card_id>/swap', methods=['POST'])
+@_deck_edit_route
+def api_deck_card_swap(deck, dc):
+    """Replace copies of a deck card with an owned card, in the same section.
+
+    Body: ``{collection_card_id, count?}`` (count defaults to 1).
+    """
+    data = _json_body()
+    row, change = deck_edit.swap_card(deck, dc, _collection_row(data), _count_field(data))
+    return jsonify({**row.to_dict(), 'change': change})
+
+
+@main.route('/api/decks/<int:deck_id>/undo', methods=['POST'])
+@_deck_edit_route
+def api_deck_undo(deck):
+    """Undo a change. Body: ``{deltas}``, as the change's own response returned them."""
+    return jsonify({'success': True, 'change': deck_edit.undo(deck, _json_body().get('deltas'))})
 
 
 @main.route('/api/decks/<int:deck_id>/recommendations')
@@ -845,11 +800,14 @@ def api_deck_recommendations(deck_id):
 
     ``category=<header>`` narrows to one EDHREC list (e.g. "High Synergy
     Cards", "Creatures"); ``refresh=1`` bypasses the 7-day cache.
+    ``lands_first=1`` lists lands before the rest, each group still in the
+    chosen sort; ``rank`` is the same either way. ``allows_many`` tells
+    whether a Commander deck may hold several of the card.
     """
     deck = Deck.query.get_or_404(deck_id)
     sort = (request.args.get('sort') or 'top').strip().lower()
     category = (request.args.get('category') or '').strip()
-    force = request.args.get('refresh', '').strip().lower() in ('1', 'true', 'yes')
+    force = _flag_arg('refresh')
 
     base = {
         'deck_id': deck.id,
@@ -866,7 +824,7 @@ def api_deck_recommendations(deck_id):
         'error': None,
     }
 
-    if not _is_commander_deck(deck):
+    if not is_commander_deck(deck):
         base['error'] = 'EDHREC recommendations are only available for Commander decks.'
         return jsonify(base)
 
@@ -890,11 +848,11 @@ def api_deck_recommendations(deck_id):
 
     # Cards already in this deck (any slot) are not recommended again
     in_deck = {edhrec_client.name_key(dc.name) for dc in deck.cards.all()}
-    commander_identity = _get_commander_identity(deck)
+    commander_identity = get_commander_identity(deck)
 
     # Index the whole collection by normalised name → printing rows
     owned = {}
-    for c in Card.query.order_by(Card.name).all():
+    for c in Card.query.order_by(Card.name, Card.id).all():
         owned.setdefault(edhrec_client.name_key(c.name), []).append(c)
 
     # How many of your other decks already run each card (SORTING pool hint)
@@ -920,8 +878,8 @@ def api_deck_recommendations(deck_id):
             continue
         primary = next((c for c in copies if c.foil and c.image_uri), None) \
             or next((c for c in copies if c.image_uri), copies[0])
-        identity = _parse_color_identity(primary.color_identity) if primary.color_identity else set()
-        if not _color_identity_legal(identity, commander_identity):
+        identity = parse_color_identity(primary.color_identity) if primary.color_identity else set()
+        if not color_identity_legal(identity, commander_identity):
             continue
 
         for header in entry.get('lists') or []:
@@ -929,6 +887,7 @@ def api_deck_recommendations(deck_id):
         if category and category not in (entry.get('lists') or []):
             continue
 
+        type_line = first_known(copies, 'type_line')
         results.append({
             'name': primary.name,
             'edhrec_name': entry['name'],
@@ -940,10 +899,11 @@ def api_deck_recommendations(deck_id):
             'edhrec_url': entry.get('edhrec_url'),
             'image_uri': primary.image_uri,
             'mana_cost': primary.mana_cost,
-            'type_line': primary.type_line,
+            'type_line': type_line,
             'cmc': primary.cmc,
             'color_identity': primary.color_identity.split(',') if primary.color_identity else [],
             'total_owned': sum(c.quantity or 0 for c in copies),
+            'allows_many': owned_allows_many(type_line, copies),
             'in_other_decks': other_deck_counts.get(key, 0),
             'printings_count': len(copies),
             'printings': [{
@@ -972,6 +932,9 @@ def api_deck_recommendations(deck_id):
         base['sort'] = 'top'
         results.sort(key=lambda r: (-r['inclusion'], -_syn(r), r['name']))
 
+    if _flag_arg('lands_first'):
+        results.sort(key=lambda r: not is_land(r['type_line']))   # stable: keeps the sort within each group
+
     # "Top cards" rank is always by inclusion, whatever the display sort
     by_inclusion = sorted(results, key=lambda r: (-r['inclusion'], -_syn(r), r['name']))
     rank = {r['name']: i + 1 for i, r in enumerate(by_inclusion)}
@@ -991,11 +954,17 @@ def api_collection_search():
     ``q`` matches name or type line. With ``deck_id`` an empty ``q`` browses
     the collection, and in a Commander deck with a commander set only cards
     within its colour identity are returned (``all=1`` disables this).
-    Returns at most 60 names.
+    Returns at most 60 names, in name order; ``lands_first=1`` puts lands
+    before the rest.
+
+    Each entry also has ``allows_many`` (a Commander deck may hold several),
+    ``in_deck`` (copies in any section of ``deck_id``, else 0) and
+    ``in_other_decks`` (number of other decks using the card; all decks
+    without a ``deck_id``).
     """
     q = request.args.get('q', '').strip()
     deck_id = request.args.get('deck_id', '').strip()
-    show_all = request.args.get('all', '').strip().lower() in ('1', 'true', 'yes')
+    show_all = _flag_arg('all')
     target_deck = None
     if deck_id and deck_id.isdigit():
         target_deck = db.session.get(Deck, int(deck_id))
@@ -1006,8 +975,8 @@ def api_collection_search():
         return jsonify([])
 
     commander_identity = None
-    if target_deck is not None and not show_all and _is_commander_deck(target_deck):
-        commander_identity = _get_commander_identity(target_deck)
+    if target_deck is not None and not show_all and is_commander_deck(target_deck):
+        commander_identity = get_commander_identity(target_deck)
 
     query = Card.query
     if q:
@@ -1015,9 +984,14 @@ def api_collection_search():
         query = query.filter(or_(Card.name.ilike(like), Card.type_line.ilike(like)))
     if commander_identity is not None:
         # Exclude any card whose identity contains a colour outside the commander's
-        for c in set(_WUBRG) - set(commander_identity):
+        for c in set(WUBRG) - set(commander_identity):
             query = query.filter(or_(Card.color_identity.is_(None), ~Card.color_identity.contains(c)))
-    cards = query.order_by(Card.name).limit(400).all()
+    sort = [Card.name]
+    if _flag_arg('lands_first'):
+        # In SQL, so that the row limit doesn't cut off lands late in the alphabet.
+        # Spaces around both sides match the word only, like deck_edit.is_land.
+        sort.insert(0, db.case(((' ' + Card.type_line + ' ').like('% Land %'), 0), else_=1))
+    cards = query.order_by(*sort).limit(400).all()
 
     grouped = {}
     order = []
@@ -1027,24 +1001,34 @@ def api_collection_search():
             order.append(c.name)
         grouped[c.name].append(c)
 
-    # Owned totals across all printings (the row limit above may cut some off)
-    totals = {}
-    if grouped:
-        rows = (
-            db.session.query(Card.name, db.func.sum(Card.quantity))
-            .filter(Card.name.in_(list(grouped.keys())))
-            .group_by(Card.name)
-            .all()
-        )
-        totals = {name: total or 0 for name, total in rows}
+    # Every copy of these names (the search and the row limit above may leave some out)
+    all_copies = {}
+    for row in (db.session.query(Card.name, Card.quantity, Card.type_line, Card.oracle_text)
+                .filter(Card.name.in_(order)).order_by(Card.id)):
+        all_copies.setdefault(row.name, []).append(row)
+
+    # Copies of each name per deck, counted as the deck rules count them
+    in_deck, in_other_decks = {}, {}
+    rows = (
+        db.session.query(DeckCard.name, DeckCard.deck_id,
+                         db.func.sum(COPIES_SQL))
+        .filter(DeckCard.name.in_(order))
+        .group_by(DeckCard.name, DeckCard.deck_id)
+    )
+    for name, used_in, copies_used in rows:
+        if target_deck is not None and used_in == target_deck.id:
+            in_deck[name] = copies_used
+        else:
+            in_other_decks[name] = in_other_decks.get(name, 0) + 1
 
     results = []
     for name in order:
         copies = grouped[name]
         primary = next((c for c in copies if c.foil and c.image_uri), None) or next((c for c in copies if c.image_uri), copies[0])
-        identity_set = _parse_color_identity(primary.color_identity) if primary.color_identity else set()
-        if commander_identity is not None and not _color_identity_legal(identity_set, commander_identity):
+        identity_set = parse_color_identity(primary.color_identity) if primary.color_identity else set()
+        if commander_identity is not None and not color_identity_legal(identity_set, commander_identity):
             continue
+        type_line = first_known(all_copies[name], 'type_line')
         printings = []
         for c in copies:
             printings.append({
@@ -1065,12 +1049,15 @@ def api_collection_search():
             'scryfall_id': primary.scryfall_id,
             'image_uri': primary.image_uri,
             'mana_cost': primary.mana_cost,
-            'type_line': primary.type_line,
+            'type_line': type_line,
             'set_code': primary.set_code,
             'colors': primary.colors.split(',') if primary.colors else [],
             'color_identity': primary.color_identity.split(',') if primary.color_identity else [],
             'foil': any(bool(c.foil) for c in copies),
-            'total_owned': totals.get(primary.name, sum(c.quantity or 0 for c in copies)),
+            'total_owned': sum(c.quantity or 0 for c in all_copies[name]),
+            'allows_many': owned_allows_many(type_line, all_copies[name]),
+            'in_deck': in_deck.get(name, 0),
+            'in_other_decks': in_other_decks.get(name, 0),
             'printings_count': len(printings),
             'printings': printings,
         })

@@ -194,6 +194,9 @@ class DeckCard(db.Model):
     mana_cost = db.Column(db.String(100))
     colors = db.Column(db.String(50))
     color_identity = db.Column(db.String(50))
+    # Finish of this slot's printing. The server default is for the version before
+    # this column, which doesn't fill it in.
+    foil = db.Column(db.Boolean, default=False, server_default=db.text('0'), nullable=False)
 
     deck = db.relationship('Deck', back_populates='cards')
 
@@ -212,6 +215,7 @@ class DeckCard(db.Model):
             'mana_cost': self.mana_cost,
             'colors': self.colors.split(',') if self.colors else [],
             'color_identity': self.color_identity.split(',') if self.color_identity else [],
+            'foil': self.foil,
         }
 
 

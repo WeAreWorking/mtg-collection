@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-12-27: Edit Deck and undo
+
+### Added
+- **✏️ Edit Deck.** Opening a deck now only shows it. Editing has its own view, with the deck on one side and a card finder on the other.
+- **⇄ Replace.** Swaps a card for another one you own, in the same section. If the new card isn't allowed, nothing changes. For several copies it asks how many. Replacing a land lists lands first.
+- **Printing menu.** Switch a card in a deck to another printing or finish you own.
+- **Undo.** Every card change in a deck shows a pop-up for 15 seconds (`− Cancel  + Counterspell`). Pop-ups stay when you change pages or reload, and can be undone in any order unless a later change depends on it. Adding cards from the Collection page and importing a deck have no undo.
+- Decks remember each card's finish.
+- A Commander deck without a commander offers the legendary creatures already in it.
+- The finder labels cards that are already in the deck or used by other decks. Cards outside the commander's colours are flagged in the deck.
+- New endpoints `POST /api/decks/<id>/cards/<card_id>/swap` and `POST /api/decks/<id>/undo`.
+
+### Changed
+- Each printing of a card has its own row in a deck, so basic lands can be edited one printing at a time.
+- Removing a card from a deck no longer asks first. Deleting a deck moved to the bottom of Edit Deck, and its confirmation starts on No.
+- A Commander deck can't get a second copy of a card, except basic lands and cards whose text allows it.
+- New decks open in Edit Deck.
+- The import form is cleared after a successful import.
+- On screens under 900 px, the navbar wraps and scrolls away with the page.
+
+### Fixed
+- Adding a card or moving it between sections could replace the printing already there.
+- A deck import in which no card was found created an empty deck. It now creates nothing and lists the cards.
+
+### Upgrade notes
+- Back up `collection.db` before updating. Going back to the old version doesn't undo the combined deck rows described below.
+- On first start, deck cards get a finish: foil if every copy you own of that printing is foil, otherwise non-foil. Decks didn't record it before, so a printing you own in both finishes becomes non-foil. Switch copies to foil with the printing menu.
+- Deck rows with the same printing, finish and section are combined. Deck totals don't change, and neither does the collection.
+
 ## 2026-12-27: Safer collection imports
 
 ### Added

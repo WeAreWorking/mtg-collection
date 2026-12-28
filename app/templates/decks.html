@@ -2,7 +2,12 @@
 {% block title %}MTG Collection App - Decks{% endblock %}
 
 {% block content %}
-<div class="page-header">
+<link rel="stylesheet" href="{{ url_for('static', filename='decks.css') }}" />
+
+<!-- Shows over the deck list, the deck view and Edit Deck -->
+<p id="deck-message" class="deck-message hidden" role="alert"></p>
+
+<div id="decks-page-header" class="page-header">
   <h1 class="page-title">My Decks</h1>
   <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
     <span class="result-count" id="deck-count">Loading…</span>
@@ -14,86 +19,99 @@
   <div class="loading-state">Loading decks…</div>
 </div>
 
-<!-- Deck detail panel (slides in) -->
-<div id="deck-panel" class="deck-panel hidden">
-  <div class="deck-panel-header">
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
-      <button id="deck-panel-back" class="btn btn-ghost">← Back to Decks</button>
-      <div style="display:flex; gap:0.5rem;">
-        <button id="btn-edit-deck" class="btn btn-ghost btn-sm" title="Rename deck or change format">✏️ Edit Deck</button>
-        <button id="btn-toggle-recs" class="btn btn-ghost btn-sm" title="EDHREC top cards for this commander that you already own">⭐ Recommendations</button>
-        <button id="btn-toggle-add-card" class="btn btn-primary btn-sm">➕ Add Card from Collection</button>
-        <button id="deck-panel-delete" class="btn btn-danger btn-sm">Delete Deck</button>
-      </div>
-    </div>
+<div id="deck-loading" class="loading-state hidden">Loading deck…</div>
 
+<!-- One deck: viewing it, and Edit Deck (elements with data-mode show in one of the two) -->
+<div id="deck-panel" class="deck-panel hidden">
+  <div class="deck-toolbar" data-mode="view">
+    <button id="deck-panel-back" class="btn btn-ghost">← Back to Decks</button>
+    <button id="btn-edit-deck" class="btn btn-primary">✏️ Edit Deck</button>
+  </div>
+  <div class="deck-toolbar deck-toolbar-edit hidden" data-mode="edit">
+    <button id="btn-edit-done" class="btn btn-primary btn-sm">✓ Done</button>
+    <button id="btn-deck-details" class="btn btn-ghost btn-sm">Name &amp; format</button>
+    <button id="btn-add-card" class="btn btn-ghost btn-sm">Add card</button>
+    <span id="deck-edit-size" class="badge"></span>
+  </div>
+
+  <div class="deck-panel-header">
     <div class="deck-panel-title-row">
       <h2 id="deck-panel-name"></h2>
       <span id="deck-panel-format" class="format-badge"></span>
-      <span id="deck-panel-counts" class="format-badge" style="background:var(--accent);color:#fff;border-color:var(--accent);"></span>
+      <span id="deck-panel-counts" class="format-badge"></span>
     </div>
-    <p id="deck-panel-desc" class="deck-desc"></p>
-    <div id="deck-size-warning"></div>
-    <div id="deck-identity-banner" class="deck-identity-banner" style="margin-top:0.5rem;"></div>
-    <p class="form-hint" style="margin-top:0.5rem;">
-      Removing a card here only removes it from this deck; it stays in your collection.
-      Deck size counts the commander and mainboard (not the sideboard): 100 for Commander, 40 for Draft / Sealed, 60 for other formats.
-    </p>
+    <p id="deck-panel-desc" class="deck-desc" data-mode="view"></p>
+    <div id="deck-size-warning" class="badge badge-size-warning hidden"></div>
+    <div id="deck-identity-banner" class="deck-identity-banner"></div>
+    <div id="deck-commander-prompt" class="deck-commander-prompt hidden"></div>
+    <p class="form-hint hidden" data-mode="edit">Removing a card here only removes it from this deck; it stays in your collection.</p>
+  </div>
 
-    <!-- Add Card from Collection Panel -->
-    <div id="deck-add-card-panel" class="deck-add-card-panel hidden" style="margin-top:1rem; padding:1rem; background:rgba(0,0,0,0.3); border:1px solid rgba(0,240,255,0.2); border-radius:8px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
-        <div style="font-weight:700; color:var(--cyan); font-size:0.95rem;">➕ Add Cards to this Deck from your Collection</div>
-        <button id="btn-close-add-card" class="btn btn-ghost btn-sm" style="padding:2px 8px;">✕</button>
+  <div class="deck-columns">
+    <div class="deck-column">
+      <div id="deck-panel-cards" class="deck-card-sections"></div>
+      <div class="deck-delete hidden" data-mode="edit">
+        <button id="btn-delete-deck" class="btn btn-danger btn-sm">Delete deck</button>
       </div>
-      <div id="deck-builder-note" class="form-hint" style="margin-bottom:0.5rem;">
-        Only cards you own are shown. Pick a printing to preview its art before adding.
-        <span id="deck-builder-identity"></span>
+    </div>
+
+    <aside id="deck-finder" class="deck-finder hidden" data-mode="edit" aria-label="Find a card">
+      <div class="finder-head">
+        <h3 class="finder-title">Find a card</h3>
+        <button id="finder-close" class="btn btn-ghost btn-sm" aria-label="Close" title="Close">✕</button>
       </div>
-      <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-        <input type="text" id="deck-card-search-input" class="filter-input" placeholder="Type card name from collection (e.g. Sol Ring, Cyclonic Rift)…" style="flex:1; min-width:240px;" autocomplete="off" />
-        <select id="deck-card-target-slot" class="filter-select">
+      <div id="finder-replacing" class="finder-replacing hidden">
+        <strong id="finder-replacing-name" role="status"></strong>
+        <button id="finder-replacing-cancel" class="btn btn-ghost btn-sm" aria-label="Stop replacing" title="Stop replacing">✕</button>
+        <label id="finder-count-wrap">How many? <input type="number" id="finder-count" class="filter-input finder-number" value="1" min="1" /> <span id="finder-count-max"></span></label>
+      </div>
+      <div id="finder-target" class="finder-controls">
+        <label for="finder-slot">Add to</label>
+        <select id="finder-slot" class="filter-select">
           <option value="mainboard">Mainboard</option>
           <option value="commander">👑 Commander</option>
           <option value="sideboard">📦 Sideboard</option>
         </select>
-        <input type="number" id="deck-card-target-qty" class="filter-input" value="1" min="1" max="99" style="width:65px;" title="Quantity" />
+        <input type="number" id="finder-qty" class="filter-input finder-number" value="1" min="1" max="99" title="Quantity" aria-label="Quantity" />
       </div>
-      <label id="deck-identity-toggle-wrap" style="display:flex;align-items:center;gap:0.4rem;margin-top:0.5rem;font-size:0.82rem;color:var(--text-muted);cursor:pointer;">
-        <input type="checkbox" id="deck-legal-only" checked style="accent-color:var(--accent);" />
-        Only show commander-legal cards (colour identity)
-      </label>
-      <div id="deck-printing-preview" class="deck-printing-preview hidden" style="margin-top:0.75rem;display:flex;gap:0.75rem;align-items:flex-start;"></div>
-      <div id="deck-card-search-results" class="deck-card-search-results hidden" style="margin-top:0.75rem; max-height:260px; overflow-y:auto;"></div>
-    </div>
-
-    <!-- EDHREC recommendations from your collection -->
-    <div id="deck-recs-panel" class="deck-recs-panel hidden">
-      <div class="deck-recs-head">
-        <div>
-          <div class="deck-recs-title">⭐ Recommended from your Collection</div>
-          <div id="deck-recs-meta" class="form-hint" style="margin:0.2rem 0 0;"></div>
-        </div>
-        <button id="btn-close-recs" class="btn btn-ghost btn-sm" style="padding:2px 8px;">✕</button>
+      <div id="finder-tabs" class="finder-tabs">
+        <button class="btn btn-ghost btn-sm" data-finder-tab="search">Search</button>
+        <button class="btn btn-ghost btn-sm" data-finder-tab="recommended">⭐ Recommended</button>
       </div>
-      <div class="deck-recs-controls">
-        <label class="form-hint" for="deck-recs-sort" style="margin:0;">Sort</label>
-        <select id="deck-recs-sort" class="filter-select">
-          <option value="top" selected>🏆 Top cards (inclusion %)</option>
+      <div id="finder-search-controls" class="finder-controls">
+        <input type="search" id="finder-search" class="filter-input" placeholder="Card name or type…" aria-label="Search your collection" autocomplete="off" />
+        <label id="finder-legal-wrap" title="Only show cards within the commander's colour identity"><input type="checkbox" id="finder-legal-only" checked /> Legal only</label>
+      </div>
+      <div id="finder-rec-controls" class="finder-controls hidden">
+        <select id="finder-sort" class="filter-select" aria-label="Sort recommendations">
+          <option value="top" selected>🏆 Top cards</option>
           <option value="synergy">✨ Synergy</option>
           <option value="decks">📊 Most decks</option>
           <option value="name">🔤 Name</option>
         </select>
-        <select id="deck-recs-category" class="filter-select">
+        <select id="finder-category" class="filter-select" aria-label="EDHREC list">
           <option value="">All EDHREC lists</option>
         </select>
-        <button id="btn-recs-refresh" class="btn btn-ghost btn-sm" title="Re-fetch from EDHREC (otherwise cached for 7 days)">↻ Refresh</button>
+        <button id="btn-recs-refresh" class="btn btn-ghost btn-sm" title="Fetch from EDHREC again (otherwise cached for 7 days)" aria-label="Fetch from EDHREC again">↻</button>
       </div>
-      <div id="deck-recs-list" class="deck-recs-list"></div>
+      <p id="finder-meta" class="finder-meta hidden"></p>
+      <p id="finder-message" class="deck-message hidden" role="alert"></p>
+      <div id="finder-results" class="finder-results"></div>
+    </aside>
+  </div>
+</div>
+
+<!-- Delete Deck Dialog -->
+<div id="deck-delete-modal" class="modal-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="deck-delete-title" aria-describedby="deck-delete-text">
+  <div class="modal-box deck-delete-box">
+    <h3 id="deck-delete-title">Delete “<span id="deck-delete-name"></span>”?</h3>
+    <p id="deck-delete-text">This can't be undone. The cards stay in your collection.</p>
+    <p id="deck-delete-message" class="deck-message hidden" role="alert"></p>
+    <div class="deck-delete-buttons">
+      <button id="btn-delete-no" class="btn btn-primary">No, keep it</button>
+      <button id="btn-delete-yes" class="btn btn-danger">Yes, delete</button>
     </div>
   </div>
-
-  <div id="deck-panel-cards" class="deck-card-sections"></div>
 </div>
 
 <!-- Create Deck Modal (build without importing) -->
@@ -135,12 +153,12 @@
   </div>
 </div>
 
-<!-- Edit Deck Modal -->
+<!-- Name & Format Modal -->
 <div id="deck-edit-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
   <div class="modal-box" style="max-width: 480px;">
     <button class="modal-close" id="deck-edit-modal-close" aria-label="Close">✕</button>
     <div style="padding: 1.5rem;">
-      <h3 style="margin-top:0; color:#fff; font-size:1.2rem; margin-bottom:1rem;">✏️ Edit Deck Details</h3>
+      <h3 style="margin-top:0; color:#fff; font-size:1.2rem; margin-bottom:1rem;">Name &amp; format</h3>
       <form id="deck-edit-form">
         <div class="form-group" style="margin-bottom:1rem;">
           <label class="form-label">Deck Name *</label>
@@ -175,6 +193,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='decks.js') }}"></script>
 <script>
   initDecksPage();
 </script>

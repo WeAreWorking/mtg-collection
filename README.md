@@ -11,7 +11,7 @@ Background, data model and design decisions: [PROJECT_OVERVIEW.md](PROJECT_OVERV
 | Page | What it does |
 | --- | --- |
 | **Collection** (`/collection`) | Table or grid view of everything you own. Copies with the same name are grouped into one row (total quantity, every printing listed). Search by name, type or rules text; filter by colour identity, rarity, finish, deck, storage location, or **⚡ SORTING Shared** (cards in 2+ decks). Sort by name, price, quantity, mana value, rarity or date added. The card window shows every printing (edit quantity / finish / storage, **＋ Add** a copy of that printing) and prices. Select cards across pages, then **✏️ Edit** them (move to a storage box, change finish), **🗂️ add them to a deck**, or **remove** them, choosing how many copies of each printing to remove. |
-| **Decks** (`/decks`) | Create a deck and add cards **from your collection only**, choosing which printing to show. Commander decks only allow cards inside the commander's colour identity. Size badges check 100 (Commander), 40 (Draft/Sealed) or 60 (others), excluding the sideboard. **⭐ Recommendations** lists cards you own that EDHREC suggests for your commander, ranked by how many of that commander's decks run them. |
+| **Decks** (`/decks`) | Opening a deck shows it without anything that can change it. **✏️ Edit Deck** puts the deck next to a card finder: add cards **from your collection only**, replace one with **⇄**, pick another printing you own, and change quantity or section. Changes save as you go, and each can be undone for 15 seconds, also from another page. Commander decks only take cards inside the commander's colour identity, and one of each except basic lands and cards that allow more. Size badges check 100 (Commander), 40 (Draft/Sealed) or 60 (others), excluding the sideboard. The finder's **⭐ Recommended** tab lists cards you own that EDHREC suggests for your commander, ranked by how many of that commander's decks run them. |
 | **Import** (`/import`) | Paste a card list or load a collection CSV (ManaBox, Moxfield, Delver Lens…) into the collection, or import a deck from an Archidekt URL or exported text (optionally adding its cards to the collection). |
 | **SORTING Builder** (`/sorting`) | Load decks from the database, see which cards are in 2+ decks (the Pool), and get the sleeve-stripe colours for every card: up to 48 deck slots (96 with half-marks), overlap matrix, step-by-step SCRY-Mode, CSV / print / JSON export. |
 
@@ -88,7 +88,7 @@ The app listens on port `7432`. If that port is taken, change the host side of t
 ## Typical workflow
 
 1. **Import** your collection and existing decks, or create decks on **Decks → ＋ New Deck**.
-2. On a deck, set the **👑 Commander**, then add cards from your collection or from **⭐ Recommendations**.
+2. In **✏️ Edit Deck**, set the **👑 Commander**, then add cards from **Search** or **⭐ Recommended**.
 3. **Collection → ⚡ SORTING Shared** shows your Pool; set a storage location for those cards.
 4. **SORTING Builder → Load from Local Collection**, pick decks, then mark sleeves from the table or SCRY-Mode.
 
@@ -115,9 +115,9 @@ Name,Set code,Set name,Collector number,Foil,Rarity,Quantity,ManaBox ID,Scryfall
 Sol Ring,C21,Commander 2021,263,foil,uncommon,1,…,…,1.00,false,false,near_mint,en,USD
 ```
 
-Collection imports show a **preview** first. If you already own some of the cards, choose **Add only the missing** (the file is your whole collection) or **Add all** (these are new cards). There is no undo, so back up `collection.db` before a large import.
+Collection imports show a **preview** first. If you already own some of the cards, choose **Add only the missing** (the file is your whole collection) or **Add all** (these are new cards). Imports can't be undone, so back up `collection.db` before a large one.
 
-Deck text may contain `Commander`, `Deck`/`Mainboard`, `Sideboard` and `Maybeboard` headers; a blank line ends the Commander block. A `Companion` goes to the sideboard. Archidekt category tags (`[Commander{top}]`, `[Sideboard]`) put a card in that section. **Maybeboard cards, and cards whose primary Archidekt category is excluded from the deck (`{noDeck}`), are skipped.** Imported decks are stored under `Deck: <name>` in the collection unless you enter a storage location.
+Deck text may contain `Commander`, `Deck`/`Mainboard`, `Sideboard` and `Maybeboard` headers; a blank line ends the Commander block. A `Companion` goes to the sideboard. Archidekt category tags (`[Commander{top}]`, `[Sideboard]`) put a card in that section. **Maybeboard cards, and cards whose primary Archidekt category is excluded from the deck (`{noDeck}`), are skipped.** Imported decks are stored under `Deck: <name>` in the collection unless you enter a storage location. If none of the cards can be found, no deck is created.
 
 ---
 
@@ -129,12 +129,13 @@ app/
   __init__.py   app factory, SQLite setup, column migrations
   models.py     Card, Deck, DeckCard, EdhrecCache
   routes.py     pages + JSON API
+  deck_edit.py  deck rules, deck view, deck changes and undo
   importer.py   text / Archidekt parsing and import
   scryfall.py   Scryfall client (bulk lookups, retries)
   pricing.py    price selection and USD→CAD rate
   edhrec.py     EDHREC commander data + cache
   templates/    Jinja pages
-  static/       app.js (collection, decks, import), sorting.js, CSS, mana symbols
+  static/       app.js (collection, import, shared code), decks.js, undo.js, sorting.js, CSS, mana symbols
 data/           collection.db (created on first run)
 docs/           TrueNAS install guides
 ```
@@ -145,19 +146,23 @@ docs/           TrueNAS install guides
 | `GET` `PUT` `DELETE` | `/api/collection/<id>` | Read, edit or delete one printing row |
 | `POST` | `/api/collection/bulk-delete` | `{items: [{printing_id, quantity?}]}` or `{ids: [...]}` |
 | `POST` | `/api/collection/bulk-edit` | `{ids: [...], storage_location?, foil?}`; identical rows are merged |
-| `GET` | `/api/collection/search` | Owned cards for the deck builder (`q`, `deck_id`, `all=1` to ignore colour identity) |
+| `GET` | `/api/collection/search` | Owned cards for the deck builder (`q`, `deck_id`, `all=1` to ignore colour identity, `lands_first=1`) |
 | `GET` | `/api/collection/storage-locations` | Distinct storage locations |
 | `POST` | `/api/collection/refresh-prices` | Re-fetch all prices from Scryfall |
 | `GET` `POST` | `/api/decks` | List decks / create an empty deck |
-| `GET` `PUT` `DELETE` | `/api/decks/<id>` | Deck with cards / rename or change format / delete |
-| `POST` | `/api/decks/<id>/cards` | Add an owned card (`name` or `collection_card_id`, `quantity`, `is_commander`, `is_sideboard`) |
-| `PUT` `DELETE` | `/api/decks/<id>/cards/<card_id>` | Change quantity or section / remove from deck |
-| `GET` | `/api/decks/<id>/recommendations` | EDHREC suggestions you own (`sort=top\|synergy\|decks\|name`, `category`, `refresh=1`) |
+| `GET` `PUT` `DELETE` | `/api/decks/<id>` | Deck with its cards, their owned printings and other decks / rename or change format / delete |
+| `POST` | `/api/decks/<id>/cards` | Add an owned card (`name`, or `collection_card_id` for that printing; `quantity`, `is_commander`, `is_sideboard`) |
+| `PUT` `DELETE` | `/api/decks/<id>/cards/<card_id>` | Change quantity, section or printing (`quantity`, `is_commander`, `is_sideboard`, `collection_card_id`, `count`) / remove from deck |
+| `POST` | `/api/decks/<id>/cards/<card_id>/swap` | Replace `count` copies (default 1) with another owned card: `{collection_card_id, count?}` |
+| `POST` | `/api/decks/<id>/undo` | Undo a change: `{deltas}`, from the `change` that every card edit above returns |
+| `GET` | `/api/decks/<id>/recommendations` | EDHREC suggestions you own (`sort=top\|synergy\|decks\|name`, `category`, `refresh=1`, `lands_first=1`) |
 | `POST` | `/api/import/collection` | `{text, storage?, mode?, preview?}`; `mode` is `add` or `missing` (only copies not owned yet) |
-| `POST` | `/api/import/deck` | Deck import from text or an Archidekt URL |
+| `POST` | `/api/import/deck` | Deck import from text or an Archidekt URL; 400 if no card was found |
 | `GET` | `/api/sorting/sync-data`, `/api/sorting/shared` | Decks for the SORTING builder; cards in 2+ decks |
 | `GET` | `/api/stats`, `/api/currency` | Navbar totals; USD→CAD rate |
 | `GET` | `/api/scryfall/card/<scryfall_id>` | Full Scryfall card (cached) |
+
+Card edits answer a refusal with `{error, code}` and change nothing. `PUT`, `DELETE` and swap also take `expect`, the row as you last read it: `{name, scryfall_id, foil, is_commander, is_sideboard, quantity}`, all required. If the row is different now, the edit is refused with 409 (`stale`).
 
 </details>
 

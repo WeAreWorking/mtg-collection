@@ -1,0 +1,232 @@
+/* Decks page: the deck view, Edit Deck, the finder and the delete dialog.
+   Colours, buttons, badges and deck rows come from style.css. */
+
+.deck-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: space-between;
+}
+.deck-toolbar-edit {
+  position: sticky;
+  top: calc(var(--navbar-height, 0px) + var(--message-height, 0px));
+  z-index: 20;
+  justify-content: flex-start;
+  padding: 0.6rem 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+#deck-edit-size { margin-left: auto; font-size: 0.85rem; }
+#btn-add-card { display: none; }   /* phones only, see below */
+
+#deck-panel :focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+
+.deck-message {
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--pink);
+  border-radius: var(--radius-sm);
+  /* Not see-through: the deck scrolls behind it */
+  background: linear-gradient(rgba(255, 42, 133, 0.15), rgba(255, 42, 133, 0.15)), var(--bg);
+  font-size: 0.85rem;
+  white-space: pre-line;   /* one line per message */
+}
+#deck-message { position: sticky; top: var(--navbar-height, 0px); z-index: 21; margin-bottom: 0.5rem; }
+
+.is-busy { opacity: 0.5; cursor: progress; }
+
+.deck-panel-header .form-hint { margin: 0.5rem 0 0; }
+.deck-panel-header .format-badge { margin-left: 0; }
+#deck-size-warning { display: inline-block; white-space: normal; }
+.deck-identity-banner { margin-top: 0.5rem; }
+.deck-identity-names { color: var(--text-muted); }
+.deck-commander-prompt {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid rgba(255, 215, 0, 0.4);
+  border-radius: var(--radius);
+  background: rgba(255, 215, 0, 0.06);
+}
+.commander-choices { display: flex; flex-wrap: wrap; gap: 0.4rem; flex-basis: 100%; }
+
+/* ── Columns ───────────────────────────────────────────────────────────────── */
+.deck-column { min-width: 0; container-type: inline-size; }
+.editing .deck-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 30%);
+  gap: 1.5rem;
+  align-items: start;
+}
+.deck-delete { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+
+/* ── Deck rows ─────────────────────────────────────────────────────────────── */
+.deck-type-title { margin-top: 0.5rem; opacity: 0.6; }
+.deck-card-group { margin: 0.35rem 0; border-left: 2px solid var(--border); padding-left: 0.4rem; }
+.deck-card-group-title { padding: 0.2rem 0.65rem; font-size: 0.92rem; font-weight: 600; color: #fff; }
+
+button.deck-card-row-info {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+}
+.deck-card-row-text { min-width: 0; }
+.deck-card-row-name, .deck-card-row-type { display: block; }
+.deck-card-thumb-blank { background: var(--bg-elevated); }
+.deck-card-printing {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+.deck-printing-select { max-width: 100%; padding: 0.2rem 0.35rem; font-size: 0.78rem; }
+.deck-card-row.is-replacing { background: rgba(5, 217, 232, 0.12); box-shadow: inset 3px 0 0 var(--cyan); }
+.deck-card-row.is-removing { opacity: 0.35; }
+.btn-qty-plus:disabled { opacity: 0.3; pointer-events: none; }
+.editing .deck-card-row { flex-wrap: wrap; row-gap: 0.35rem; }
+.editing .deck-card-row-info { flex-basis: 200px; }
+.deck-how-many {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  flex-basis: 100%;
+  font-size: 0.85rem;
+}
+.finder-number { width: 65px; padding: 0.25rem 0.4rem; }
+
+/* A narrow deck column: the name and printing on one line, the controls below them */
+@container (max-width: 620px) {
+  .editing .deck-card-row { column-gap: 0.5rem; }
+  .editing .deck-card-row-info { flex-basis: calc(100% - 7.5rem); }
+  .editing .deck-card-row > .deck-printing-select { max-width: 7rem; }
+  .editing .deck-card-row > .badge { order: 1; }
+  .editing .deck-card-controls { order: 2; flex: 1; justify-content: flex-end; }
+  .editing .deck-how-many { order: 3; }
+}
+
+/* ── Finder ────────────────────────────────────────────────────────────────── */
+.deck-finder {
+  position: sticky;
+  top: calc(var(--navbar-height, 0px) + var(--message-height, 0px) + var(--toolbar-height, 0px) + 0.75rem);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  height: calc(100vh - var(--navbar-height, 0px) - var(--message-height, 0px) - var(--toolbar-height, 0px) - 1.5rem);
+  min-height: 320px;
+  padding: 0.9rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.finder-head { display: flex; align-items: center; justify-content: space-between; }
+.finder-title { font-size: 1rem; color: var(--cyan); }
+#finder-close { display: none; }   /* phones only, see below */
+.finder-replacing {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--cyan);
+  border-radius: var(--radius-sm);
+  background: rgba(5, 217, 232, 0.1);
+  font-size: 0.88rem;
+}
+#finder-replacing-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#finder-count-wrap { flex-basis: 100%; }
+.finder-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; font-size: 0.85rem; color: var(--text-muted); }
+.finder-controls .filter-select { padding: 0.35rem 0.5rem; font-size: 0.82rem; min-width: 0; }
+.finder-controls label { cursor: pointer; white-space: nowrap; }
+.finder-controls input[type="checkbox"] { accent-color: var(--accent); }
+#finder-search { flex: 1; min-width: 130px; }
+#finder-category { flex: 1; }
+.finder-tabs { display: flex; gap: 0.4rem; }
+.finder-tabs .btn { flex: 1; }
+.finder-tabs .btn.active { border-color: var(--cyan); color: var(--cyan); background: rgba(5, 217, 232, 0.1); }
+.finder-meta { font-size: 0.75rem; color: var(--text-muted); }
+.finder-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--border);
+}
+.finder-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  padding: 0.5rem 0.4rem 0.5rem 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.finder-card .deck-card-row-info { flex-basis: 0; }
+.finder-card-more {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  flex-basis: 100%;
+  min-width: 0;
+  padding-left: calc(38px + 0.75rem);   /* below the name, past the picture */
+}
+.rec-stats { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted); }
+.rec-stats a { color: inherit; }
+.rec-stats a:hover { color: var(--cyan); }
+.rec-syn-pos { color: var(--green); }
+.finder-shared { color: var(--cyan); }
+.finder-empty { padding: 0.75rem 0.25rem; font-size: 0.85rem; color: var(--text-muted); }
+.finder-error { color: var(--pink); }
+
+/* The space at the end of the page goes inside the deck column. Below the columns, it
+   would push the finder up under the toolbar when the page is scrolled to the end.
+   0.75rem + 4.25rem must add up to the 5rem bottom padding of .page-content in style.css. */
+@media (min-width: 900px) {
+  .page-content:has(.deck-panel.editing) { padding-bottom: 0.75rem; }
+  .editing .deck-column { padding-bottom: calc(4.25rem + var(--undo-space, 0px)); }
+  body:has(.deck-panel.editing) .undo-space { display: none; }
+}
+
+/* ── Delete dialog ─────────────────────────────────────────────────────────── */
+.deck-delete-box { max-width: 440px; padding: 1.5rem; }
+.deck-delete-box h3 { color: #fff; font-size: 1.2rem; overflow-wrap: anywhere; }
+.deck-delete-box p { margin-top: 0.6rem; }
+.deck-delete-buttons { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 0.6rem; margin-top: 1.25rem; }
+
+/* ── Phones: the finder is a sheet from the bottom ─────────────────────────── */
+@media (max-width: 899px) {
+  .page-content { padding: 1rem 1rem 5rem; }
+  /* The navbar scrolls away here */
+  #deck-message { top: 0; }
+  .deck-toolbar-edit { top: var(--message-height, 0px); gap: 0.35rem; }
+  .deck-toolbar-edit .btn { padding: 0.35rem 0.55rem; font-size: 0.8rem; }
+  .btn-qty-minus, .btn-qty-plus, .editing .btn-role-toggle, .editing .btn-card-delete { min-width: 32px; height: 32px; }
+  .editing .deck-columns { display: block; }
+  #btn-add-card { display: inline-flex; }
+  #finder-close { display: inline-flex; }
+  .deck-finder { display: none; }
+  .deck-finder.open {
+    display: flex;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 200;   /* above the navbar, below the dialogs */
+    height: 85vh;
+    height: 85dvh;
+    border-radius: 14px 14px 0 0;
+    border-color: var(--cyan);
+    box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.8);
+    animation: finder-up 0.2s ease-out;
+  }
+}
+/* While the sheet is open, the undo pop-ups go in the strip above it */
+@media (max-width: 899px) {
+  body:has(.deck-finder.open) .undo-stack { top: 0.35rem; bottom: auto; max-height: calc(15vh - 0.7rem); max-height: calc(15dvh - 0.7rem); }
+}
+@keyframes finder-up { from { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) { .deck-finder.open { animation: none; } }
