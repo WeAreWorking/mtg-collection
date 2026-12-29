@@ -166,6 +166,7 @@ button.deck-card-row-info {
   min-width: 0;
   padding-left: calc(38px + 0.75rem);   /* below the name, past the picture */
 }
+.finder-printing-use { font-size: 0.78rem; color: var(--text-muted); overflow-wrap: anywhere; }
 .rec-stats { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted); }
 .rec-stats a { color: inherit; }
 .rec-stats a:hover { color: var(--cyan); }
@@ -236,6 +237,7 @@ body:has(.printing-dialog[open]) { overflow: hidden; }
 .printing-tile img, .printing-tile-blank { width: 100%; aspect-ratio: 488 / 680; border-radius: 4.75% / 3.5%; background: var(--bg-elevated); }
 .printing-tile-blank { display: grid; place-items: center; color: var(--text-muted); font-size: 0.85rem; }
 .printing-tile-label { margin-top: 0.3rem; font-family: var(--font-mono); font-size: 0.85rem; color: #fff; }
+.printing-tile .printing-tile-decks { color: var(--cyan); }
 .printing-tile-text { max-width: 100%; font-size: 0.78rem; color: var(--text-muted); overflow-wrap: anywhere; }
 @media (max-width: 500px) {
   .printing-dialog { width: calc(100vw - 1rem); }

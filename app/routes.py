@@ -13,7 +13,8 @@ from . import pricing
 from . import scryfall as scryfall_client
 from . import sharing
 from .deck_edit import (COPIES_SQL, WUBRG, DeckEditError, color_identity_legal, deck_view, first_known,
-                        get_commander_identity, is_commander_deck, is_land, owned_allows_many, parse_color_identity)
+                        get_commander_identity, is_commander_deck, is_land, owned_allows_many, parse_color_identity,
+                        printing_uses, printings_of)
 from .models import Card, Deck, DeckCard, Favourite
 
 main = Blueprint('main', __name__)
@@ -911,6 +912,8 @@ def api_deck_recommendations(deck_id):
         key = edhrec_client.name_key(name)
         other_deck_counts[key] = other_deck_counts.get(key, 0) + cnt
 
+    names = {copies[0].name for entry in rec['cards'] if (copies := owned.get(edhrec_client.name_key(entry['name'])))}
+    uses = printing_uses(names)
     category_counts = {}
     results = []
     for entry in rec['cards']:
@@ -932,6 +935,7 @@ def api_deck_recommendations(deck_id):
             continue
 
         type_line = first_known(copies, 'type_line')
+        printings = printings_of(copies, uses)
         results.append({
             'name': primary.name,
             'edhrec_name': entry['name'],
@@ -949,18 +953,8 @@ def api_deck_recommendations(deck_id):
             'total_owned': sum(c.quantity or 0 for c in copies),
             'allows_many': owned_allows_many(type_line, copies),
             'in_other_decks': other_deck_counts.get(key, 0),
-            'printings_count': len(copies),
-            'printings': [{
-                'id': c.id,
-                'scryfall_id': c.scryfall_id,
-                'set_code': c.set_code,
-                'set_name': c.set_name,
-                'collector_number': c.collector_number,
-                'foil': bool(c.foil),
-                'quantity': c.quantity or 0,
-                'storage_location': c.storage_location or '',
-                'image_uri': c.image_uri,
-            } for c in copies],
+            'printings_count': len(printings),
+            'printings': printings,
         })
 
     def _syn(r):
@@ -1051,9 +1045,9 @@ def api_collection_search():
 
     # Every copy of these names (the search and the row limit above may leave some out)
     all_copies = {}
-    for row in (db.session.query(Card.name, Card.quantity, Card.type_line, Card.oracle_text)
-                .filter(Card.name.in_(order)).order_by(Card.id)):
-        all_copies.setdefault(row.name, []).append(row)
+    for card in Card.query.filter(Card.name.in_(order)).order_by(Card.id):
+        all_copies.setdefault(card.name, []).append(card)
+    uses = printing_uses(order)
 
     # Copies of each name per deck, counted as the deck rules count them
     in_deck, in_other_decks = {}, {}
@@ -1077,21 +1071,7 @@ def api_collection_search():
         if commander_identity is not None and not color_identity_legal(identity_set, commander_identity):
             continue
         type_line = first_known(all_copies[name], 'type_line')
-        printings = []
-        for c in copies:
-            printings.append({
-                'id': c.id,
-                'scryfall_id': c.scryfall_id,
-                'set_code': c.set_code,
-                'set_name': c.set_name,
-                'collector_number': c.collector_number,
-                'foil': bool(c.foil),
-                'quantity': c.quantity or 0,
-                'storage_location': c.storage_location or '',
-                'image_uri': c.image_uri,
-                'colors': c.colors.split(',') if c.colors else [],
-                'color_identity': c.color_identity.split(',') if c.color_identity else [],
-            })
+        printings = printings_of(all_copies[name], uses)
         results.append({
             'name': primary.name,
             'scryfall_id': primary.scryfall_id,

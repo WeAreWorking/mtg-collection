@@ -86,10 +86,16 @@ function byPrinting(a, b) {
   return shortPrintingLabel(a).localeCompare(shortPrintingLabel(b), undefined, { numeric: true });
 }
 
-/** The same label with the copies owned and their box, for choosing a card from the collection. */
-function _printingLabel(p) {
-  const storage = p.storage_location ? ` @ ${p.storage_location}` : '';
-  return `${shortPrintingLabel(p)} ×${p.quantity}${storage}`;
+/** Copies of a printing that no deck uses. Below 0 when decks share one. */
+function sparePrintings(p) {
+  return p.quantity - p.decks.reduce((sum, d) => sum + d.quantity, 0);
+}
+
+/** The decks that use a printing, the open one first unless ``others`` leaves it out. HTML. */
+function printingDecks(p, others = false) {
+  const own = d => d.id === currentDeckId;
+  const decks = [...(others ? [] : p.decks.filter(own)), ...p.decks.filter(d => !own(d))];
+  return decks.map(d => escHtml(`${own(d) ? 'this deck' : d.name}${d.quantity > 1 ? ` ×${d.quantity}` : ''}`)).join(', ');
 }
 
 function _resolveSelectedPrinting(result) {
@@ -100,7 +106,8 @@ function _resolveSelectedPrinting(result) {
     const found = prints.find(p => String(p.id) === String(selectedId));
     if (found) return found;
   }
-  return prints[0];
+  // One that isn't in a deck yet doesn't have to be shared
+  return prints.find(p => sparePrintings(p) > 0) || prints[0];
 }
 
 function _fmtPct(x) {
@@ -453,6 +460,7 @@ function setEditing(on) {
   editing = on;
   pickingCommander = false;
   replacing = null;
+  selectedPrinting = {};
   finderCards = null;
   finderEmptyHtml = '';
   finderRequest++;
@@ -897,8 +905,8 @@ function moveRow(row, kind, section) {
   queueEdit({ kind, target: targetOf(row), send: r => rowRequest(r, 'PUT', section) });
 }
 
-/** Show the owned printings of a row, to switch some or all of its copies. */
-function openRowPrintings(row) {
+/** Show the owned printings of a row, to switch some or all of its copies. ``focus`` runs when it closes. */
+function openRowPrintings(row, focus) {
   const owned = ownedPrinting(row);
   printingTarget = targetOf(row);
   openPrintingPicker({
@@ -908,7 +916,8 @@ function openRowPrintings(row) {
     onClose: () => {
       const id = findRow(printingTarget)?.id;
       printingTarget = null;
-      document.querySelector(`#deck-panel-cards [data-id="${id}"] [data-act="printing"]`)?.focus({ preventScroll: true });
+      if (focus) focus();
+      else document.querySelector(`#deck-panel-cards [data-id="${id}"] [data-act="printing"]`)?.focus({ preventScroll: true });
     },
   });
 }
@@ -1239,16 +1248,35 @@ function finderEdit(cardName) {
   return edits.find(e => !e.drawn && e.deckId === currentDeckId && e.cardName === cardName);
 }
 
+/** The deck's row of a finder card that can't be added again, or undefined. */
+function takenRow(r) {
+  return isCommanderDeck(currentDeck) && !r.allows_many ? currentDeck.cards.find(c => c.name === r.name) : undefined;
+}
+
+/** Whether using this printing means sharing it with another deck. HTML. */
+function printingUse(p) {
+  const others = printingDecks(p, true);
+  const spare = sparePrintings(p);
+  if (!others) return spare > 0 ? 'This printing is free' : '';
+  return `This printing is in ${others}${spare > 0 ? ` (${spare} spare)` : ''}`;
+}
+
 function renderFinderCard(r, idx) {
-  const printing = _resolveSelectedPrinting(r);
-  const taken = r.in_deck > 0 && isCommanderDeck(currentDeck) && !r.allows_many;
+  const row = takenRow(r);
+  const taken = !!row || (r.in_deck > 0 && isCommanderDeck(currentDeck) && !r.allows_many);
+  // A card in the deck shows the printing it has there, and its menu changes that one
+  const changing = row && editsOf(row, 'printing').at(-1);
+  const printing = row ? (row.printings.find(p => p.id === changing?.cardId) || ownedPrinting(row) || row) : _resolveSelectedPrinting(r);
+  const label = shortPrintingLabel(printing) + (printing === row ? '' : ` ×${printing.quantity}`);
   const waiting = finderEdit(r.name);
   const action = waiting ? `<button class="btn btn-primary btn-sm is-busy" data-use="${idx}" aria-busy="true">${waiting.target ? 'Swapping…' : 'Adding…'}</button>`
     : taken ? '<span class="badge badge-qty">In deck</span>'
     : `<button class="btn btn-primary btn-sm" data-use="${idx}" aria-label="${escHtml(`${replacing ? 'Swap in' : 'Add'} ${r.name}`)}">${replacing ? 'Swap in' : 'Add'}</button>`;
-  const printingHtml = r.printings.length > 1
-    ? printingButton(`data-printing="${idx}"`, r.name, _printingLabel(printing))
-    : `<span class="deck-card-printing">${escHtml(_printingLabel(printing))}</span>`;
+  const use = r.in_other_decks > 0 && printing !== row ? printingUse(printing) : '';
+  const printingHtml = (r.printings.length > 1 || printing === row
+    ? printingButton(`data-printing="${idx}"`, r.name, label, !!changing)
+    : `<span class="deck-card-printing">${escHtml(label)}</span>`)
+    + (use ? `<span class="finder-printing-use">${use}</span>` : '');
   // Every card in the Favourites tab is one
   const favourite = finderTab === 'favourites' ? '' : favouriteLabel(r.name);
   const facts = [`Owned ×${r.total_owned}`];
@@ -1282,6 +1310,15 @@ function renderRecStats(r) {
 
 /** Choose which owned printing the finder adds or swaps in. */
 function openFinderPrintings(card) {
+  const focus = () => {
+    const idx = (finderCards || []).findIndex(c => c.name === card.name);
+    document.querySelector(`#finder-results [data-printing="${idx}"]`)?.focus({ preventScroll: true });
+  };
+  const row = takenRow(card);
+  if (row) {
+    if (shownQuantity(row) && !editsOf(row, 'printing').length) openRowPrintings(row, focus);
+    return;
+  }
   openPrintingPicker({
     name: card.name, printings: card.printings, currentId: _resolveSelectedPrinting(card).id, currentText: 'Selected', max: 1,
     onPick: (id) => {
@@ -1289,10 +1326,7 @@ function openFinderPrintings(card) {
       renderFinderResults();
       return '';
     },
-    onClose: () => {
-      const idx = (finderCards || []).findIndex(c => c.name === card.name);
-      document.querySelector(`#finder-results [data-printing="${idx}"]`)?.focus({ preventScroll: true });
-    },
+    onClose: focus,
   });
 }
 
@@ -1304,7 +1338,7 @@ function onFinderClick(e) {
   if (!card) return;
   if (button.dataset.printing !== undefined) { openFinderPrintings(card); return; }
   const printing = _resolveSelectedPrinting(card);
-  if (button.dataset.details !== undefined) openDeckCardDetails(printing.scryfall_id);
+  if (button.dataset.details !== undefined) openDeckCardDetails((takenRow(card) || printing).scryfall_id);
   else useFinderCard(printing, card.name);
 }
 
@@ -1320,6 +1354,7 @@ function useFinderCard(printing, name) {
     if (count === null) return;
     const edit = { target, cardName: name, send: r => rowRequest(r, 'POST', { collection_card_id: printing.id, count }, '/swap') };
     edit.onSuccess = () => {
+      delete selectedPrinting[name];
       // By now another card may be picked for replacing
       if (currentDeckId !== edit.deckId || !replacing || !isTarget(replacing, edit.target)) return;
       replacing = null;
@@ -1341,7 +1376,10 @@ function useFinderCard(printing, name) {
   // The next card is a new choice. One commander is usually enough.
   qtyEl.value = '1';
   if (slotEl.value === 'commander') slotEl.value = 'mainboard';
-  queueEdit({ cardName: name, send: () => apiFetch(`/api/decks/${deckId}/cards`, { method: 'POST', body: JSON.stringify(body) }) });
+  queueEdit({
+    cardName: name, onSuccess: () => { delete selectedPrinting[name]; },
+    send: () => apiFetch(`/api/decks/${deckId}/cards`, { method: 'POST', body: JSON.stringify(body) }),
+  });
 }
 
 // ── Deleting the deck ─────────────────────────────────────────────────────────

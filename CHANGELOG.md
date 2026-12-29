@@ -3,11 +3,17 @@
 ## 2026-12-29: Choosing printings by picture
 
 ### Added
-- **Pictures of your printings.** In Edit Deck and the card finder, the printing menu is now a button that opens a window with a picture of every printing you own, the copies of each and, in the finder, their storage box. Click a picture to choose it.
+- **Pictures of your printings.** In Edit Deck and the card finder, the printing menu is now a button that opens a window with a picture of every printing you own, the copies you own and the decks that use each one. Click a picture to choose it.
 - **♥ Favourite label** on favourites in the finder's Search and Recommended tabs.
 
 ### Changed
 - "How many" for a row with several copies is now in that window, and starts at 1.
+- The finder suggests a printing that no deck uses, if you own one, and says which decks use the one shown.
+
+### Fixed
+- The finder showed the storage box (`@ Deck: …`) as if it were the deck using a printing. Boxes don't change when a deck does, so it was wrong after a switch. Boxes named after a deck are no longer shown there.
+- For a card already in the deck, the finder showed the first printing you own instead of the deck's, and choosing another did nothing. It now changes the deck.
+- The finder could list a printing twice, once per storage box, or leave some out.
 
 ## 2026-12-28: Favourites
 

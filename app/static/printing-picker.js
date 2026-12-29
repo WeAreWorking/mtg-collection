@@ -30,6 +30,10 @@ function openPrintingPicker(options) {
 
 function printingTile(p, { currentId, currentText }) {
   const current = p.id === currentId;
+  const decks = printingDecks(p);
+  const used = p.quantity - sparePrintings(p);
+  // A box named after a deck only says where the card was once
+  const boxes = p.boxes.filter(b => !/^deck:/i.test(b)).join(', ');
   return `
     <button type="button" class="printing-tile" ${current ? 'aria-current="true"' : ''} data-printing-id="${p.id}">
       ${p.image_uri
@@ -37,7 +41,9 @@ function printingTile(p, { currentId, currentText }) {
         : '<span class="printing-tile-blank">No picture</span>'}
       <span class="printing-tile-label">${escHtml(shortPrintingLabel(p))}</span>
       <span class="printing-tile-text">${escHtml(p.set_name || '')}</span>
-      <span class="printing-tile-text">own ${p.quantity}${p.storage_location ? ` • ${escHtml(p.storage_location)}` : ''}</span>
+      <span class="printing-tile-text">own ${p.quantity}${used > p.quantity ? ` • <span class="finder-shared">${used} used</span>` : ''}</span>
+      <span class="printing-tile-text ${decks ? 'printing-tile-decks' : ''}">${decks ? `In ${decks}` : 'Not in a deck'}</span>
+      ${boxes ? `<span class="printing-tile-text">Box: ${escHtml(boxes)}</span>` : ''}
       ${current ? `<span class="badge badge-qty">✓ ${escHtml(currentText)}</span>` : ''}
     </button>`;
 }

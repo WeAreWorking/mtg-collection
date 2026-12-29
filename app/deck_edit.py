@@ -106,8 +106,26 @@ def is_land(type_line):
 
 # ── Deck view ────────────────────────────────────────────────────────────────
 
-def _printings(owned):
-    """Owned copies of one card per printing and finish, added up over storage locations."""
+def printing_uses(names):
+    """Which decks use each printing: ``(scryfall_id, foil)`` → ``[{id, name, quantity}]``, by deck name."""
+    uses = {}
+    rows = (db.session.query(DeckCard.scryfall_id, DeckCard.foil, Deck.id, Deck.name, DeckCard.quantity)
+            .join(Deck, Deck.id == DeckCard.deck_id)
+            .filter(DeckCard.name.in_(names), DeckCard.scryfall_id.isnot(None))
+            .order_by(Deck.name, Deck.id))
+    for scryfall_id, foil, deck_id, deck_name, quantity in rows:
+        decks = uses.setdefault((scryfall_id, bool(foil)), {})
+        deck = decks.setdefault(deck_id, {'id': deck_id, 'name': deck_name, 'quantity': 0})
+        deck['quantity'] += max(1, quantity or 1)
+    return {printing: list(decks.values()) for printing, decks in uses.items()}
+
+
+def printings_of(owned, uses):
+    """Owned copies of one card per printing and finish, added up over storage locations.
+
+    ``uses`` comes from ``printing_uses``. ``boxes`` are the storage locations, which
+    say nothing about the decks: they stay the same when a deck is edited.
+    """
     printings = {}
     for card in owned:
         ident = card.scryfall_id or (card.set_code, card.collector_number)
@@ -122,8 +140,13 @@ def _printings(owned):
                 'foil': bool(card.foil),
                 'quantity': 0,
                 'image_uri': card.image_uri,
+                'boxes': [],
+                'decks': uses.get((card.scryfall_id, bool(card.foil)), []),
             }
         printings[key]['quantity'] += card.quantity or 0
+        box = (card.storage_location or '').strip()
+        if box and box not in printings[key]['boxes']:
+            printings[key]['boxes'].append(box)
     return list(printings.values())
 
 
@@ -149,6 +172,7 @@ def deck_view(deck):
         other_decks.setdefault(card_name, []).append(deck_name)
 
     commander_identity = get_commander_identity(deck) if is_commander_deck(deck) else None
+    uses = printing_uses(names)
 
     view = []
     for dc in cards:
@@ -162,7 +186,7 @@ def deck_view(deck):
             'legal': bool(dc.is_commander) or color_identity_legal(
                 deck_card_identity(dc, copies), commander_identity),
             'other_decks': other_decks.get(dc.name, []),
-            'printings': _printings(copies),
+            'printings': printings_of(copies, uses),
         })
     return view
 
