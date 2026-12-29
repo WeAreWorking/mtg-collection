@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-29: Choosing printings by picture
+
+### Added
+- **Pictures of your printings.** In Edit Deck and the card finder, the printing menu is now a button that opens a window with a picture of every printing you own, the copies of each and, in the finder, their storage box. Click a picture to choose it.
+- **♥ Favourite label** on favourites in the finder's Search and Recommended tabs.
+
+### Changed
+- "How many" for a row with several copies is now in that window, and starts at 1.
+
 ## 2026-12-28: Favourites
 
 ### Added

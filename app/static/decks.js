@@ -16,7 +16,7 @@ let pickingCommander = false;   // the list behind "Set commander" is open
 let edits = [];                 // edits that wait or run, in click order; see queueEdit
 let editMessages = [];          // {text, inFinder} since the queue was last empty
 let reloadMessage = '';
-let pendingPrinting = null;     // {target, cardId, count}: a printing waiting for "how many"
+let printingTarget = null;      // the deck row whose printings are on show, from targetOf
 let lastClick = null;           // for isRepeatClick
 let keyboardClick = false;      // the last click came from the keyboard
 
@@ -195,12 +195,11 @@ function initDecksPage() {
 
   const cardsEl = document.getElementById('deck-panel-cards');
   cardsEl.addEventListener('click', onDeckClick);
-  cardsEl.addEventListener('change', onDeckChange);
-  cardsEl.addEventListener('input', onDeckInput);
   cardsEl.addEventListener('keydown', onDeckKeydown);
   document.getElementById('deck-commander-prompt').addEventListener('click', onCommanderPromptClick);
 
   initFinder(onClick);
+  initPrintingPicker();
 
   // Messages stick below the navbar, the toolbar below those and the finder below
   // all three. Their heights depend on the width and on the messages.
@@ -428,7 +427,6 @@ async function loadOpenDeck() {
   reloadMessage = '';
   edits.forEach(edit => { edit.drawn = edit.settled; });   // this deck includes them
   if (replacing && !replacingRow()) replacing = null;
-  if (pendingPrinting && !findRow(pendingPrinting.target)) pendingPrinting = null;
   if (firstLoad) finderTab = defaultFinderTab();
   document.getElementById('deck-loading').classList.add('hidden');
   document.getElementById('deck-panel').classList.remove('hidden');
@@ -454,7 +452,6 @@ function closeDeckPanel() {
 function setEditing(on) {
   editing = on;
   pickingCommander = false;
-  pendingPrinting = null;
   replacing = null;
   finderCards = null;
   finderEmptyHtml = '';
@@ -670,24 +667,14 @@ function renderRowControls(c, label, owned, quantity) {
     return `<button class="${cls} ${busy ? 'is-busy' : ''}" data-act="${act}" title="${escHtml(text)}" aria-label="${escHtml(`${text}: ${c.name}, ${label}`)}" aria-busy="${busy}" ${extra}>${symbol}</button>`;
   };
   const isReplacing = replacing && isTarget(replacing, c);
-  const waiting = pendingPrinting && isTarget(pendingPrinting.target, c) ? pendingPrinting : null;
   const changing = editsOf(c, 'printing').at(-1);
-  const chosen = (waiting || changing)?.cardId ?? owned?.id;
   const single = isCommanderDeck(currentDeck) && !c.allows_many;
 
   // Also with a single owned printing, when the row uses one that isn't owned
-  const printing = c.printings.some(p => p !== owned) ? `
-    <select class="filter-select deck-printing-select ${changing ? 'is-busy' : ''}" data-act="printing" title="Printing" aria-label="${escHtml(`Printing of ${c.name}`)}" aria-busy="${!!changing}">
-      ${owned ? '' : `<option value="" ${chosen ? '' : 'selected'}>${escHtml(label)}</option>`}
-      ${[...c.printings].sort(byPrinting).map(p => `<option value="${p.id}" ${p.id === chosen ? 'selected' : ''}>${escHtml(shortPrintingLabel(p))}</option>`).join('')}
-    </select>` : `<span class="deck-card-printing">${escHtml(label)}</span>`;
-
-  const howMany = waiting ? `
-    <div class="deck-how-many">
-      <label>How many? <input type="text" inputmode="numeric" class="filter-input finder-number" data-act="printing-count" value="${escHtml(waiting.count)}" /> of ${quantity}</label>
-      <button class="btn btn-primary btn-sm" data-act="printing-apply">Change</button>
-      <button class="btn btn-ghost btn-sm" data-act="printing-cancel">Cancel</button>
-    </div>` : '';
+  const shown = c.printings.find(p => p.id === changing?.cardId) || c;
+  const printing = c.printings.some(p => p !== owned)
+    ? printingButton('data-act="printing"', c.name, shortPrintingLabel(shown), !!changing)
+    : `<span class="deck-card-printing">${escHtml(label)}</span>`;
 
   const counting = editsOf(c, 'quantity').length > 0;
   return `
@@ -702,8 +689,12 @@ function renderRowControls(c, label, owned, quantity) {
       ${button('sideboard', '📦', c.is_sideboard ? 'Move to mainboard' : 'Move to sideboard', `btn-role-toggle ${c.is_sideboard ? 'active' : ''}`)}
       ${button('replace', '⇄', 'Replace', `btn-role-toggle ${isReplacing ? 'active' : ''}`)}
       ${button('remove', '✕', 'Remove from deck', 'btn-card-delete')}
-    </div>
-    ${howMany}`;
+    </div>`;
+}
+
+/** Shows the printing in use and opens the window with pictures of the others. */
+function printingButton(attrs, name, label, busy = false) {
+  return `<button class="btn btn-ghost btn-sm deck-printing-button ${busy ? 'is-busy' : ''}" ${attrs} title="Choose a printing" aria-label="${escHtml(`Printing of ${name}: ${label}`)}" aria-haspopup="dialog" aria-busy="${busy}">${escHtml(label)} ▾</button>`;
 }
 
 /** Which control has the keyboard focus, so that a redraw can give it back. */
@@ -712,10 +703,7 @@ function deckFocus(container) {
   const rowEl = control?.closest('.deck-card-row');
   if (!rowEl || !container.contains(rowEl)) return null;
   const index = [...container.querySelectorAll('.deck-card-row')].indexOf(rowEl);
-  // Selected text or the caret, for the "how many" box. It is a text box because
-  // number boxes don't tell.
-  const { selectionStart, selectionEnd } = control;
-  return { act: control.dataset.act, id: Number(rowEl.dataset.id), name: rowEl.dataset.name, index, selectionStart, selectionEnd };
+  return { act: control.dataset.act, id: Number(rowEl.dataset.id), name: rowEl.dataset.name, index };
 }
 
 function restoreDeckFocus(container, focus) {
@@ -728,7 +716,6 @@ function restoreDeckFocus(container, focus) {
     || (keyboardClick ? rows[Math.min(focus.index, rows.length - 1)] : null);
   const control = rowEl?.querySelector(`[data-act="${focus.act}"]`) || rowEl?.querySelector('[data-act="details"]');
   control?.focus({ preventScroll: true });
-  if (control?.dataset.act === 'printing-count') control.setSelectionRange(focus.selectionStart, focus.selectionEnd);
 }
 
 // ── Editing ───────────────────────────────────────────────────────────────────
@@ -846,7 +833,7 @@ function followRow(edit, row, cards, deltas) {
   });
   if (currentDeckId !== edit.deckId) return;
   if (replacing && isTarget(replacing, row)) replacing = next;
-  if (pendingPrinting && isTarget(pendingPrinting.target, row)) pendingPrinting.target = next;
+  if (printingTarget && isTarget(printingTarget, row)) printingTarget = next;
 }
 
 /** Show which controls wait for an edit. */
@@ -886,8 +873,7 @@ function onDeckClick(e) {
   else if (act === 'commander') moveRow(row, act, { is_commander: !row.is_commander, is_sideboard: false });
   else if (act === 'sideboard') moveRow(row, act, { is_sideboard: !row.is_sideboard, is_commander: false });
   else if (act === 'replace') setReplacing(replacing && isTarget(replacing, row) ? null : row);
-  else if (act === 'printing-apply') applyPendingPrinting(row);
-  else if (act === 'printing-cancel') { pendingPrinting = null; renderDeckCards(); }
+  else if (act === 'printing') openRowPrintings(row);
 }
 
 /** Quick clicks add up to one request, unless another edit was clicked in between. */
@@ -911,58 +897,57 @@ function moveRow(row, kind, section) {
   queueEdit({ kind, target: targetOf(row), send: r => rowRequest(r, 'PUT', section) });
 }
 
-function onDeckChange(e) {
-  if (e.target.dataset.act !== 'printing') return;
-  const row = currentDeck.cards.find(c => c.id === Number(e.target.closest('.deck-card-row').dataset.id));
-  const cardId = Number(e.target.value);
-  const quantity = row ? shownQuantity(row) : 0;
-  pendingPrinting = null;
-  if (!quantity || !cardId || (cardId === ownedPrinting(row)?.id && !editsOf(row, 'printing').length)) {
-    renderDeckCards();
-  } else if (quantity > 1) {
-    pendingPrinting = { target: targetOf(row), cardId, count: '1' };
-    renderDeckCards();
-    const input = document.querySelector('#deck-panel-cards [data-act="printing-count"]');
-    input.focus({ preventScroll: true });
-    input.select();
-  } else {
-    changePrinting(row, cardId, 1);
-  }
+/** Show the owned printings of a row, to switch some or all of its copies. */
+function openRowPrintings(row) {
+  const owned = ownedPrinting(row);
+  printingTarget = targetOf(row);
+  openPrintingPicker({
+    name: row.name, printings: row.printings, currentId: owned?.id, currentText: 'Current', max: shownQuantity(row),
+    note: owned ? '' : `The deck uses ${shortPrintingLabel(row)}, which you don't own.`,
+    onPick: pickRowPrinting,
+    onClose: () => {
+      const id = findRow(printingTarget)?.id;
+      printingTarget = null;
+      document.querySelector(`#deck-panel-cards [data-id="${id}"] [data-act="printing"]`)?.focus({ preventScroll: true });
+    },
+  });
 }
 
-function onDeckInput(e) {
-  if (e.target.dataset.act === 'printing-count' && pendingPrinting) pendingPrinting.count = e.target.value;
+/** The deck may have changed since the window opened, so this looks at the row as it is now. */
+function pickRowPrinting(cardId, countText) {
+  const row = findRow(printingTarget);
+  const available = row ? shownQuantity(row) : 0;
+  if (!available) return 'This card is no longer in the deck.';
+  if (cardId === ownedPrinting(row)?.id) return '';
+  const count = available > 1 ? parseCount(countText, available) : 1;
+  if (count === null) return countProblem(available);
+  changePrinting(row, cardId, count);
+  return '';
 }
 
 function onDeckKeydown(e) {
   // A held key would press the button again on every repeat
   if (e.repeat && e.key === 'Enter' && e.target.closest('button')) { e.preventDefault(); return; }
-  if (e.target.dataset.act !== 'printing-count') return;
-  if (e.key === 'Enter') {
-    const row = pendingPrinting && findRow(pendingPrinting.target);
-    if (row) applyPendingPrinting(row);
-  } else if (e.key === 'Escape') {
-    pendingPrinting = null;
-    renderDeckCards();
-  }
 }
 
-/** The number typed in a "how many" box, or null after showing why it can't be used. */
-function readCount(value, available, inFinder) {
+/** The number typed in a "how many" box, or null if it can't be used. */
+function parseCount(value, available) {
   const count = Number(value);
-  if (Number.isInteger(count) && count >= 1 && count <= available) return count;
-  clearMessages();
-  addMessage(`Choose between 1 and ${available} copies.`, inFinder);
-  return null;
+  return Number.isInteger(count) && count >= 1 && count <= available ? count : null;
 }
 
-function applyPendingPrinting(row) {
-  if (!pendingPrinting) return;
-  const { cardId } = pendingPrinting;
-  const count = readCount(pendingPrinting.count, shownQuantity(row), false);
-  if (count === null) return;
-  pendingPrinting = null;
-  changePrinting(row, cardId, count);
+function countProblem(available) {
+  return `Choose between 1 and ${available} copies.`;
+}
+
+/** The number in one of the finder's boxes, or null after showing why it can't be used. */
+function readFinderCount(value, available) {
+  const count = parseCount(value, available);
+  if (count === null) {
+    clearMessages();
+    addMessage(countProblem(available), true);
+  }
+  return count;
 }
 
 function changePrinting(row, cardId, count) {
@@ -1052,7 +1037,6 @@ function initFinder(onClick) {
 
   const results = document.getElementById('finder-results');
   results.addEventListener('click', onFinderClick);
-  results.addEventListener('change', onFinderPrintingChange);
 
   // A card whose heart was just removed stays until the list reloads, so a slip is easy to fix
   document.addEventListener('favourite-changed', (e) => {
@@ -1262,10 +1246,11 @@ function renderFinderCard(r, idx) {
   const action = waiting ? `<button class="btn btn-primary btn-sm is-busy" data-use="${idx}" aria-busy="true">${waiting.target ? 'Swapping…' : 'Adding…'}</button>`
     : taken ? '<span class="badge badge-qty">In deck</span>'
     : `<button class="btn btn-primary btn-sm" data-use="${idx}" aria-label="${escHtml(`${replacing ? 'Swap in' : 'Add'} ${r.name}`)}">${replacing ? 'Swap in' : 'Add'}</button>`;
-  const printingHtml = r.printings.length > 1 ? `
-    <select class="filter-select deck-printing-select" data-printing="${idx}" aria-label="${escHtml(`Printing of ${r.name}`)}">
-      ${r.printings.map(p => `<option value="${p.id}" ${p.id === printing.id ? 'selected' : ''}>${escHtml(_printingLabel(p))}</option>`).join('')}
-    </select>` : `<span class="deck-card-printing">${escHtml(_printingLabel(printing))}</span>`;
+  const printingHtml = r.printings.length > 1
+    ? printingButton(`data-printing="${idx}"`, r.name, _printingLabel(printing))
+    : `<span class="deck-card-printing">${escHtml(_printingLabel(printing))}</span>`;
+  // Every card in the Favourites tab is one
+  const favourite = finderTab === 'favourites' ? '' : favouriteLabel(r.name);
   const facts = [`Owned ×${r.total_owned}`];
   if (r.in_deck > 0 && !taken) facts.push(`In deck ×${r.in_deck}`);
   if (r.in_other_decks > 0) facts.push(`<span class="finder-shared" title="Already used in your other decks">⚡ in ${r.in_other_decks} deck${r.in_other_decks > 1 ? 's' : ''}</span>`);
@@ -1282,7 +1267,7 @@ function renderFinderCard(r, idx) {
       </button>
       ${favouriteButton(r.name)}
       ${action}
-      <div class="finder-card-more">${printingHtml}${r.rank ? renderRecStats(r) : ''}</div>
+      <div class="finder-card-more">${favourite}${printingHtml}${r.rank ? renderRecStats(r) : ''}</div>
     </div>`;
 }
 
@@ -1295,20 +1280,29 @@ function renderRecStats(r) {
     ? `<a href="${escHtml(r.edhrec_url)}" target="_blank" rel="noopener">${text}</a>` : text}${synergy}</span>`;
 }
 
-function onFinderPrintingChange(e) {
-  const card = finderCards?.[Number(e.target.dataset.printing)];
-  if (!card) return;
-  selectedPrinting[card.name] = e.target.value;
-  renderFinderResults();
-  document.querySelector(`#finder-results [data-printing="${e.target.dataset.printing}"]`)?.focus({ preventScroll: true });
+/** Choose which owned printing the finder adds or swaps in. */
+function openFinderPrintings(card) {
+  openPrintingPicker({
+    name: card.name, printings: card.printings, currentId: _resolveSelectedPrinting(card).id, currentText: 'Selected', max: 1,
+    onPick: (id) => {
+      selectedPrinting[card.name] = id;
+      renderFinderResults();
+      return '';
+    },
+    onClose: () => {
+      const idx = (finderCards || []).findIndex(c => c.name === card.name);
+      document.querySelector(`#finder-results [data-printing="${idx}"]`)?.focus({ preventScroll: true });
+    },
+  });
 }
 
 function onFinderClick(e) {
-  const button = e.target.closest('[data-use], [data-details]');
+  const button = e.target.closest('[data-use], [data-details], [data-printing]');
   if (!button || isRepeatClick(e)) return;
   keyboardClick = e.detail === 0;
-  const card = finderCards?.[Number(button.dataset.use ?? button.dataset.details)];
+  const card = finderCards?.[Number(button.dataset.use ?? button.dataset.details ?? button.dataset.printing)];
   if (!card) return;
+  if (button.dataset.printing !== undefined) { openFinderPrintings(card); return; }
   const printing = _resolveSelectedPrinting(card);
   if (button.dataset.details !== undefined) openDeckCardDetails(printing.scryfall_id);
   else useFinderCard(printing, card.name);
@@ -1322,7 +1316,7 @@ function useFinderCard(printing, name) {
     const row = replacingRow();
     const available = row ? shownQuantity(row) : 0;
     if (!available) return;   // on its way out: the row is dimmed
-    const count = available > 1 ? readCount(document.getElementById('finder-count').value, available, true) : 1;
+    const count = available > 1 ? readFinderCount(document.getElementById('finder-count').value, available) : 1;
     if (count === null) return;
     const edit = { target, cardName: name, send: r => rowRequest(r, 'POST', { collection_card_id: printing.id, count }, '/swap') };
     edit.onSuccess = () => {
@@ -1337,7 +1331,7 @@ function useFinderCard(printing, name) {
 
   const qtyEl = document.getElementById('finder-qty');
   const slotEl = document.getElementById('finder-slot');
-  const quantity = readCount(qtyEl.value, 99, true);
+  const quantity = readFinderCount(qtyEl.value, 99);
   if (quantity === null) return;
   const deckId = currentDeckId;
   const body = {

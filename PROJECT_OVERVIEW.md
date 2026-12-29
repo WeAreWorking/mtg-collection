@@ -57,7 +57,7 @@ Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/
 
 - **＋ New Deck** creates an empty deck (Commander by default) and opens it in Edit Deck.
 - **Viewing** a deck has no controls that change it. A Commander deck without a commander shows a prompt to set one.
-- **✏️ Edit Deck** shows the deck beside a finder (a sheet from the bottom on narrow screens). There is one row per printing, finish and section, with rows of the same card under one heading. Each has − / +, 👑, 📦, ✕, ⇄ replace and, if you own a printing other than the one it uses, a printing menu.
+- **✏️ Edit Deck** shows the deck beside a finder (a sheet from the bottom on narrow screens). There is one row per printing, finish and section, with rows of the same card under one heading. Each has − / +, 👑, 📦, ✕, ⇄ replace and, if you own a printing other than the one it uses, a printing button. The button opens a window with a picture of each owned printing (`printing-picker.js`), also used by the finder.
 - **Replacing** is one request: the new card takes the old one's section, or the swap is refused and nothing changes. For a land, the finder lists lands first.
 - **Finder:** searches only your collection. It opens on **⭐ Recommended** if the deck has a commander, otherwise on **Search**. Cards already in the deck, and cards other decks use, are labelled.
 - **Delete deck** is at the bottom of Edit Deck. Its confirmation starts on No, and it can't be undone.

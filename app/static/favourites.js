@@ -19,13 +19,21 @@ function favouriteButton(name, extraClass = '') {
     aria-pressed="${on}" aria-label="${escHtml(`Favourite ${name}`)}" title="${on ? 'Remove from favourites' : 'Add to favourites'}">${on ? '♥' : '♡'}</button>`;
 }
 
-/** Bring every heart on the page in line with the list. */
+/** The label that marks a favourite in a list, next to labels like "In deck". */
+function favouriteLabel(name) {
+  return `<span class="badge badge-favourite ${favouriteNames.has(name) ? '' : 'hidden'}" data-favourite-label="${escHtml(name)}">♥ Favourite</span>`;
+}
+
+/** Bring every heart and label on the page in line with the list. */
 function drawFavourites() {
   document.querySelectorAll('[data-favourite]').forEach(btn => {
     const on = favouriteNames.has(btn.dataset.favourite);
     btn.setAttribute('aria-pressed', String(on));
     btn.title = on ? 'Remove from favourites' : 'Add to favourites';
     btn.textContent = on ? '♥' : '♡';
+  });
+  document.querySelectorAll('[data-favourite-label]').forEach(label => {
+    label.classList.toggle('hidden', !favouriteNames.has(label.dataset.favouriteLabel));
   });
 }
 

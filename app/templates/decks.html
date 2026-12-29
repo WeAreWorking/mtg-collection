@@ -112,6 +112,18 @@
   </div>
 </div>
 
+<!-- Choosing a printing by picture -->
+<dialog id="printing-dialog" class="printing-dialog" aria-labelledby="printing-title">
+  <div class="printing-head">
+    <h3 id="printing-title"></h3>
+    <button type="button" id="printing-close" class="modal-close" aria-label="Close">✕</button>
+    <p id="printing-note" class="hidden"></p>
+    <label id="printing-count-wrap">Change <input type="number" id="printing-count" class="filter-input finder-number" value="1" min="1" /> <span id="printing-count-max"></span></label>
+    <p id="printing-message" class="deck-message hidden" role="alert"></p>
+  </div>
+  <div id="printing-list" class="printing-list"></div>
+</dialog>
+
 <!-- Delete Deck Dialog -->
 <div id="deck-delete-modal" class="modal-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="deck-delete-title" aria-describedby="deck-delete-text">
   <div class="modal-box deck-delete-box">
@@ -205,6 +217,7 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='sharing.js') }}"></script>
+<script src="{{ url_for('static', filename='printing-picker.js') }}"></script>
 <script src="{{ url_for('static', filename='decks.js') }}"></script>
 <script>
   initDecksPage();

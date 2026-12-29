@@ -84,31 +84,21 @@ button.deck-card-row-info {
   font-size: 0.78rem;
   color: var(--text-muted);
 }
-.deck-printing-select { max-width: 100%; padding: 0.2rem 0.35rem; font-size: 0.78rem; }
+.deck-printing-button { max-width: 100%; padding: 0.2rem 0.45rem; font-family: var(--font-mono); font-size: 0.78rem; }
 .deck-card-row.is-replacing { background: rgba(5, 217, 232, 0.12); box-shadow: inset 3px 0 0 var(--cyan); }
 .deck-card-row.is-removing { opacity: 0.35; }
 .btn-qty-plus:disabled { opacity: 0.3; pointer-events: none; }
 .editing .deck-card-row { flex-wrap: wrap; row-gap: 0.35rem; }
 .editing .deck-card-row-info { flex-basis: 200px; }
-.deck-how-many {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  flex-basis: 100%;
-  font-size: 0.85rem;
-}
 .finder-number { width: 65px; padding: 0.25rem 0.4rem; }
 
 /* A narrow deck column: the name and printing on one line, the controls below them */
 @container (max-width: 620px) {
   .editing .deck-card-row { column-gap: 0.5rem; }
   .editing .deck-card-row-info { flex-basis: calc(100% - 7.5rem); }
-  .editing .deck-card-row > .deck-printing-select { max-width: 7rem; }
+  .editing .deck-card-row > .deck-printing-button { max-width: 7rem; }
   .editing .deck-card-row > .badge { order: 1; }
   .editing .deck-card-controls { order: 2; flex: 1; justify-content: flex-end; }
-  .editing .deck-how-many { order: 3; }
 }
 
 /* ── Finder ────────────────────────────────────────────────────────────────── */
@@ -191,6 +181,65 @@ button.deck-card-row-info {
   .page-content:has(.deck-panel.editing) { padding-bottom: 0.75rem; }
   .editing .deck-column { padding-bottom: calc(4.25rem + var(--undo-space, 0px)); }
   body:has(.deck-panel.editing) .undo-space { display: none; }
+}
+
+/* ── Choosing a printing by picture ────────────────────────────────────────── */
+.printing-dialog {
+  width: min(1000px, calc(100vw - 2rem));
+  max-width: none;
+  max-height: 90vh;
+  max-height: 90dvh;
+  margin: auto;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 7rem 0 1rem;   /* a focused picture stays clear of the header */
+  background: var(--bg-card);
+  color: inherit;
+  border: 1px solid var(--cyan);
+  border-radius: var(--radius);
+}
+.printing-dialog::backdrop { background: rgba(7, 8, 16, 0.85); }
+body:has(.printing-dialog[open]) { overflow: hidden; }
+.printing-dialog :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.printing-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0.9rem 1rem;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border);
+}
+.printing-head h3 { padding-right: 3rem; color: #fff; font-size: 1.1rem; overflow-wrap: anywhere; }
+.printing-head .modal-close { top: 0.6rem; }
+.printing-head p, .printing-head label { margin-top: 0.5rem; font-size: 0.88rem; }
+.printing-head label { display: block; }
+.printing-head label.hidden { display: none; }
+.printing-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0.75rem; padding: 1rem; }
+.printing-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  min-width: 0;
+  padding: 0.5rem;
+  background: none;
+  border: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+.printing-tile:hover { background: rgba(5, 217, 232, 0.1); }
+.printing-tile[aria-current] { border-color: var(--green); }
+.printing-tile img, .printing-tile-blank { width: 100%; aspect-ratio: 488 / 680; border-radius: 4.75% / 3.5%; background: var(--bg-elevated); }
+.printing-tile-blank { display: grid; place-items: center; color: var(--text-muted); font-size: 0.85rem; }
+.printing-tile-label { margin-top: 0.3rem; font-family: var(--font-mono); font-size: 0.85rem; color: #fff; }
+.printing-tile-text { max-width: 100%; font-size: 0.78rem; color: var(--text-muted); overflow-wrap: anywhere; }
+@media (max-width: 500px) {
+  .printing-dialog { width: calc(100vw - 1rem); }
+  .printing-list { grid-template-columns: 1fr 1fr; gap: 0.25rem; padding: 0.5rem; }
 }
 
 /* ── Delete dialog ─────────────────────────────────────────────────────────── */

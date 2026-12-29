@@ -416,6 +416,11 @@ code {
   border: 1px solid rgba(0, 255, 159, 0.4);
   color: var(--green);
 }
+.badge-favourite {
+  background: rgba(255, 42, 133, 0.12);
+  border: 1px solid rgba(255, 42, 133, 0.5);
+  color: var(--pink);
+}
 .badge-foil {
   background: rgba(255, 230, 0, 0.12);
   border: 1px solid rgba(255, 230, 0, 0.5);
