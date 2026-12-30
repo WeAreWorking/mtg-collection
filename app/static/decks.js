@@ -86,6 +86,32 @@ function byPrinting(a, b) {
   return shortPrintingLabel(a).localeCompare(shortPrintingLabel(b), undefined, { numeric: true });
 }
 
+/** Copies of a printing in the open deck, and copies it could still get: decks may share, one deck can't double up. */
+function usedHere(p) {
+  return p.decks.find(d => d.id === currentDeckId)?.quantity || 0;
+}
+function roomHere(p) {
+  return p.quantity - usedHere(p);
+}
+
+/** Copies in other decks that this deck could share, as far as it doesn't have them yet. */
+function reusableHere(p) {
+  const others = p.decks.filter(d => d.id !== currentDeckId).map(d => d.quantity);
+  return Math.min(p.quantity, Math.max(0, ...others)) - usedHere(p);
+}
+
+/** Order for choosing: printings other decks use, then the rest, then those with no copies left for this deck. */
+function printingRank(p) {
+  return roomHere(p) <= 0 ? 2 : reusableHere(p) > 0 ? 0 : 1;
+}
+
+/** Why this deck can't get that many more copies, or nothing. */
+function roomProblem(p, count) {
+  if (count <= roomHere(p)) return '';
+  const used = usedHere(p);
+  return `You own ${p.quantity} of ${shortPrintingLabel(p)}${used ? `, and this deck already has ${used}` : ''}. Choose another printing.`;
+}
+
 /** Copies of a printing that no deck uses. Below 0 when decks share one. */
 function sparePrintings(p) {
   return p.quantity - p.decks.reduce((sum, d) => sum + d.quantity, 0);
@@ -106,8 +132,10 @@ function _resolveSelectedPrinting(result) {
     const found = prints.find(p => String(p.id) === String(selectedId));
     if (found) return found;
   }
-  // One that isn't in a deck yet doesn't have to be shared
-  return prints.find(p => sparePrintings(p) > 0) || prints[0];
+  // Reusing one from another deck keeps the others free. The more decks have it, the better.
+  const otherDecks = p => p.decks.filter(d => d.id !== currentDeckId).length;
+  return [...prints].sort((a, b) => printingRank(a) - printingRank(b)
+    || (printingRank(a) === 0 ? otherDecks(b) - otherDecks(a) : 0))[0];
 }
 
 function _fmtPct(x) {
@@ -684,6 +712,13 @@ function renderRowControls(c, label, owned, quantity) {
     ? printingButton('data-act="printing"', c.name, shortPrintingLabel(shown), !!changing)
     : `<span class="deck-card-printing">${escHtml(label)}</span>`;
 
+  // Every copy of this printing I own is in the deck, in this row or another section
+  // Old rows may not say which printing they are: any copy of the card will do.
+  const full = owned ? usedHere(owned) + quantity - (c.quantity || 1) >= owned.quantity
+    : !!c.scryfall_id || quantity >= c.total_owned;
+  const plusText = single ? 'A Commander deck can only have one'
+    : !full ? 'Add one'
+    : owned ? `You own ${owned.quantity} of this printing. Use ⇄ or Find a card for another` : "You don't own this printing";
   const counting = editsOf(c, 'quantity').length > 0;
   return `
     ${printing}
@@ -691,7 +726,7 @@ function renderRowControls(c, label, owned, quantity) {
       <div class="deck-qty-controls ${counting ? 'is-busy' : ''}" aria-busy="${counting}">
         ${button('minus', '−', 'Remove one', 'btn-qty-minus')}
         <span class="deck-card-row-qty">×${quantity || c.quantity || 1}</span>
-        ${button('plus', '+', single ? 'A Commander deck can only have one' : 'Add one', 'btn-qty-plus', single ? 'disabled' : '')}
+        ${button('plus', '+', plusText, 'btn-qty-plus', single || full ? 'disabled' : '')}
       </div>
       ${button('commander', '👑', c.is_commander ? 'Move to mainboard' : 'Make commander', `btn-role-toggle ${c.is_commander ? 'active' : ''}`)}
       ${button('sideboard', '📦', c.is_sideboard ? 'Move to mainboard' : 'Move to sideboard', `btn-role-toggle ${c.is_sideboard ? 'active' : ''}`)}
@@ -930,6 +965,8 @@ function pickRowPrinting(cardId, countText) {
   if (cardId === ownedPrinting(row)?.id) return '';
   const count = available > 1 ? parseCount(countText, available) : 1;
   if (count === null) return countProblem(available);
+  const problem = roomProblem(row.printings.find(p => p.id === cardId), count);
+  if (problem) return problem;
   changePrinting(row, cardId, count);
   return '';
 }
@@ -1271,6 +1308,7 @@ function renderFinderCard(r, idx) {
   const waiting = finderEdit(r.name);
   const action = waiting ? `<button class="btn btn-primary btn-sm is-busy" data-use="${idx}" aria-busy="true">${waiting.target ? 'Swapping…' : 'Adding…'}</button>`
     : taken ? '<span class="badge badge-qty">In deck</span>'
+    : r.printings.every(p => roomHere(p) <= 0) ? '<span class="badge badge-qty" title="This deck has every copy you own">All in deck</span>'
     : `<button class="btn btn-primary btn-sm" data-use="${idx}" aria-label="${escHtml(`${replacing ? 'Swap in' : 'Add'} ${r.name}`)}">${replacing ? 'Swap in' : 'Add'}</button>`;
   const use = r.in_other_decks > 0 && printing !== row ? printingUse(printing) : '';
   const printingHtml = (r.printings.length > 1 || printing === row
@@ -1322,6 +1360,8 @@ function openFinderPrintings(card) {
   openPrintingPicker({
     name: card.name, printings: card.printings, currentId: _resolveSelectedPrinting(card).id, currentText: 'Selected', max: 1,
     onPick: (id) => {
+      const problem = roomProblem(card.printings.find(p => p.id === id), 1);
+      if (problem) return problem;
       selectedPrinting[card.name] = id;
       renderFinderResults();
       return '';

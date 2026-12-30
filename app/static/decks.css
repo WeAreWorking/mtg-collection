@@ -233,6 +233,7 @@ body:has(.printing-dialog[open]) { overflow: hidden; }
   cursor: pointer;
 }
 .printing-tile:hover { background: rgba(5, 217, 232, 0.1); }
+.printing-tile.is-full { opacity: 0.5; }
 .printing-tile[aria-current] { border-color: var(--green); }
 .printing-tile img, .printing-tile-blank { width: 100%; aspect-ratio: 488 / 680; border-radius: 4.75% / 3.5%; background: var(--bg-elevated); }
 .printing-tile-blank { display: grid; place-items: center; color: var(--text-muted); font-size: 0.85rem; }

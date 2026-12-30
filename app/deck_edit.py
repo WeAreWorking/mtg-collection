@@ -379,6 +379,29 @@ def _check_copies(deck, name, type_line, added):
         raise DeckEditError(f'A Commander deck can only have one "{name}".', 'duplicate')
 
 
+def _room(deck, card):
+    """``(owned, held)``: copies of a printing and finish I own, and how many this deck has in all sections.
+
+    Old rows may not say which printing they are. Those count every copy of the card.
+    """
+    def same(row):
+        return card.scryfall_id is None or (row.scryfall_id, bool(row.foil)) == (card.scryfall_id, bool(card.foil))
+    owned = sum(c.quantity or 0 for c in Card.query.filter_by(name=card.name) if same(c))
+    held = sum(_copies(dc) for dc in DeckCard.query.filter_by(deck_id=deck.id, name=card.name) if same(dc))
+    return owned, held
+
+
+def _check_owned(deck, card, added):
+    """One deck can't use more of a printing than I own. Other decks may share the same copies."""
+    owned, held = _room(deck, card)
+    if added <= 0 or held + added <= owned:
+        return
+    number = db.session.query(Card.collector_number).filter_by(scryfall_id=card.scryfall_id).limit(1).scalar()
+    printing = ' '.join(filter(None, [card.set_code, number, 'foil' if card.foil else '']))
+    used = f', and this deck already has {held}' if held else ''
+    raise DeckEditError(f'You own {owned} of "{card.name}" {printing}{used}. Choose another printing.', 'owned_copies')
+
+
 def check_can_add(deck, card, qty, is_commander, removing=None, removing_qty=0):
     """Raise if the deck's format forbids ``qty`` copies of ``card`` (a collection row).
 
@@ -404,7 +427,8 @@ def _check_count(count, available):
 def add_card(deck, card, qty, is_commander, is_sideboard, pinned):
     """Add copies of an owned card. Returns ``(row, change, created)``.
 
-    Unless the printing was ``pinned``, they join the row this card already has in that section.
+    Unless the printing was ``pinned``, they join the row this card already has in that
+    section, or use the first printing with enough copies left if that one has too few.
     """
     _check_quantity(qty)
     qty = max(1, qty)
@@ -414,6 +438,10 @@ def add_card(deck, card, qty, is_commander, is_sideboard, pinned):
         printing = (DeckCard.query
                     .filter_by(deck_id=deck.id, name=card.name, is_commander=is_commander, is_sideboard=is_sideboard)
                     .order_by(DeckCard.id).first()) or card
+        choices = [printing, *Card.query.filter_by(name=card.name).order_by(Card.id)]
+        rooms = ((choice, *_room(deck, choice)) for choice in choices)
+        printing = next((choice for choice, owned, held in rooms if held + qty <= owned), printing)
+    _check_owned(deck, printing, qty)
     delta = _delta(printing, qty, is_commander, is_sideboard)
     created = _find_row(deck, delta) is None
     change = _change(deck, [delta])
@@ -441,6 +469,11 @@ def edit_card(deck, dc, quantity, is_commander, is_sideboard, card=None, count=1
             raise DeckEditError(f'That is not a printing of "{dc.name}".', 'other_card')
         _check_count(count, total)
     _check_copies(deck, dc.name, dc.type_line, total - before)
+    if card is None or (card.scryfall_id, bool(card.foil)) == (dc.scryfall_id, bool(dc.foil)):
+        _check_owned(deck, dc, total - before)
+    else:
+        _check_owned(deck, dc, total - before - count)
+        _check_owned(deck, card, count)
 
     # A card entering the mainboard (from the sideboard, or a demoted commander)
     # must fit the colour identity of the commanders that remain.
@@ -471,6 +504,7 @@ def swap_card(deck, dc, card, count):
         raise DeckEditError(f'The deck already uses that printing of "{dc.name}".', 'same_printing')
     if card.name != dc.name:   # the same name is a printing change, which adds nothing
         check_can_add(deck, card, count, bool(dc.is_commander), dc, count)
+    _check_owned(deck, card, count)
     change = _change(deck, [remove, put])
     return _find_row(deck, put), change
 
@@ -513,7 +547,7 @@ def _valid_delta(delta):
 
 
 def undo(deck, deltas):
-    """Apply the opposite of an earlier change. Colour and copy rules don't apply to going back."""
+    """Apply the opposite of an earlier change. The rules for adding cards don't apply to going back."""
     if (not isinstance(deltas, list) or not 1 <= len(deltas) <= _MAX_UNDO_DELTAS
             or not all(_valid_delta(delta) for delta in deltas)):
         raise DeckEditError('That is not a change that can be undone.', 'bad_deltas')

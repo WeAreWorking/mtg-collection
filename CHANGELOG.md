@@ -8,7 +8,9 @@
 
 ### Changed
 - "How many" for a row with several copies is now in that window, and starts at 1.
-- The finder suggests a printing that no deck uses, if you own one, and says which decks use the one shown.
+- The finder suggests a printing your other decks already use, so that cards are shared and the rest stay free. It says which decks use the one shown.
+- The picture window lists the current printing first, then those in other decks, then free ones. Printings with no copies left for this deck come last.
+- **One deck can't use more of a printing than you own**, all sections together. Different decks can still share the same copies. Decks that are already over can only go down, and undo always works.
 
 ### Fixed
 - The finder showed the storage box (`@ Deck: …`) as if it were the deck using a printing. Boxes don't change when a deck does, so it was wrong after a switch. Boxes named after a deck are no longer shown there.

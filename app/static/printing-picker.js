@@ -22,7 +22,8 @@ function openPrintingPicker(options) {
   document.getElementById('printing-count-max').textContent = `of ${options.max} copies`;
   document.getElementById('printing-count-wrap').classList.toggle('hidden', !(options.max > 1));
   const list = document.getElementById('printing-list');
-  list.innerHTML = [...options.printings].sort(byPrinting).map(p => printingTile(p, options)).join('');
+  const rank = p => (p.id === options.currentId ? -1 : printingRank(p));
+  list.innerHTML = [...options.printings].sort((a, b) => rank(a) - rank(b) || byPrinting(a, b)).map(p => printingTile(p, options)).join('');
   document.getElementById('printing-dialog').showModal();
   const current = list.querySelector('[aria-current]');
   (current || list.querySelector('button'))?.focus();
@@ -30,12 +31,13 @@ function openPrintingPicker(options) {
 
 function printingTile(p, { currentId, currentText }) {
   const current = p.id === currentId;
+  const full = !current && roomHere(p) <= 0;
   const decks = printingDecks(p);
   const used = p.quantity - sparePrintings(p);
   // A box named after a deck only says where the card was once
   const boxes = p.boxes.filter(b => !/^deck:/i.test(b)).join(', ');
   return `
-    <button type="button" class="printing-tile" ${current ? 'aria-current="true"' : ''} data-printing-id="${p.id}">
+    <button type="button" class="printing-tile ${full ? 'is-full' : ''}" ${current ? 'aria-current="true"' : ''} data-printing-id="${p.id}">
       ${p.image_uri
         ? `<img src="${escHtml(p.image_uri)}" alt="" loading="lazy" />`
         : '<span class="printing-tile-blank">No picture</span>'}
@@ -44,6 +46,7 @@ function printingTile(p, { currentId, currentText }) {
       <span class="printing-tile-text">own ${p.quantity}${used > p.quantity ? ` • <span class="finder-shared">${used} used</span>` : ''}</span>
       <span class="printing-tile-text ${decks ? 'printing-tile-decks' : ''}">${decks ? `In ${decks}` : 'Not in a deck'}</span>
       ${boxes ? `<span class="printing-tile-text">Box: ${escHtml(boxes)}</span>` : ''}
+      ${full ? '<span class="badge badge-qty">All in this deck</span>' : ''}
       ${current ? `<span class="badge badge-qty">✓ ${escHtml(currentText)}</span>` : ''}
     </button>`;
 }
