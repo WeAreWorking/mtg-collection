@@ -21,7 +21,8 @@ Deck sites (Archidekt, Moxfield) are built around decklists, not physical copies
 | `cards` (`Card`) | printing + finish + storage location | `quantity` counts copies. Card data (oracle text, colour identity, images, prices) is cached from Scryfall. |
 | `decks` (`Deck`) | deck | `format` drives the expected size: Commander 100, Draft/Sealed 40, everything else 60. |
 | `deck_cards` (`DeckCard`) | printing + finish per deck section | Linked to the collection **by name**, not by row, so any owned printing satisfies the slot. The printing and `foil` say which one the deck shows. Flags: `is_commander`, `is_sideboard`. |
-| `card_homes` (`CardHome`) | shared card + deck holding a real copy | The highest `rank` gets the copies first. Deleted with its deck. |
+| `printing_homes` (`PrintingHome`) | shared printing and finish + deck holding a real copy | The highest `rank` gets the copies first. Deleted with its deck. |
+| `card_homes` (`CardHome`) | the same by card name, from before printings were counted | Only read, for cards owned in one printing. |
 | `favourites` (`Favourite`) | card name | Marked with ♥. Kept when the last copy leaves the collection, so it returns with a new copy. |
 | `edhrec_cache` (`EdhrecCache`) | EDHREC commander page | Flattened card list as JSON plus fetch time. |
 
@@ -72,7 +73,7 @@ Schema changes: `db.create_all()` adds new tables; `_migrate_columns()` in `app/
 
 How changes work (`deck_edit.py`): a **slot** is card name + printing + finish + section, with one row each. Every edit is a list of **deltas**, signed numbers of copies on slots, and its response returns them as `change`. `undo.js` keeps them in the tab's `sessionStorage`, and `POST /api/decks/<id>/undo` applies the opposite. So changes can be undone in any order, except when a later one used up the copies: then the later one has to be undone first. A card that has left the collection can't come back. On the Decks page, edits and undos run one at a time in click order.
 
-- **⚡ Needs sharing** (`sharing.py`): names used by two or more decks that together need more copies than you own, sideboards included. Copies go to the decks with a home first (`card_homes`), then to a deck whose `Deck: <name>` storage box holds the card, then to the deck that had it first. That choice is saved when the list is loaded, because deck rows get new ids when edited.
+- **⚡ Needs sharing** (`sharing.py`): printings (with finish) used by two or more decks that together need more copies than you own, sideboards included. Other printings of the card don't count, so shared basic lands are listed. A printing you don't own, from an imported list, counts as free copies of the same card. Copies go to the decks with a home first (`printing_homes`), then to a deck whose `Deck: <name>` storage box holds the printing, then to the deck that had it first. That choice is saved when the list is loaded, because deck rows get new ids when edited.
 - **♥ Favourites** (`favourites.js`): the page keeps one list of favourite names and draws every heart from it, so the other endpoints don't report it. The finder tab is `/api/collection/search` with `favourites=1`, without that search's limits.
 
 ### Import

@@ -94,6 +94,7 @@ class Deck(db.Model):
     cards = db.relationship('DeckCard', back_populates='deck',
                             cascade='all, delete-orphan', lazy='dynamic')
     card_homes = db.relationship('CardHome', cascade='all, delete-orphan')
+    printing_homes = db.relationship('PrintingHome', cascade='all, delete-orphan')
 
     def normalized_format(self):
         """Format for display; empty or numeric values (Archidekt format IDs) mean Commander."""
@@ -222,12 +223,25 @@ class DeckCard(db.Model):
 
 
 class CardHome(db.Model):
-    """A deck that holds real copies of a shared card; the highest ``rank`` gets them first."""
+    """The homes before printings were told apart. Only read, see ``sharing.needs_sharing``."""
     __tablename__ = 'card_homes'
     __table_args__ = (db.UniqueConstraint('name', 'deck_id'),)
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(200), nullable=False)
+    deck_id = db.Column(db.Integer, db.ForeignKey('decks.id'), nullable=False)
+    rank = db.Column(db.Integer, nullable=False)
+
+
+class PrintingHome(db.Model):
+    """A deck that holds real copies of a shared printing; the highest ``rank`` gets them first."""
+    __tablename__ = 'printing_homes'
+    __table_args__ = (db.UniqueConstraint('name', 'scryfall_id', 'foil', 'deck_id'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(200), nullable=False)
+    scryfall_id = db.Column(db.String(36), nullable=False)   # '' for a card without one
+    foil = db.Column(db.Boolean, nullable=False)
     deck_id = db.Column(db.Integer, db.ForeignKey('decks.id'), nullable=False)
     rank = db.Column(db.Integer, nullable=False)
 

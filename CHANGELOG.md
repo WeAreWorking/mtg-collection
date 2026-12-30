@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-29: Needs sharing counts printings
+
+### Fixed
+- **Needs sharing** left out basic lands and other cards you own in several printings, because it added up every copy of a card. It now counts each printing and finish on its own, shows which printing it is, and remembers the real card's deck per printing.
+  - New `printing_homes` table (created automatically). Homes in `card_homes` are still used for cards you own in one printing. `POST /api/sharing/home` now also needs `scryfall_id` and `foil`.
+
 ## 2026-12-29: Reuse order
 
 ### Added

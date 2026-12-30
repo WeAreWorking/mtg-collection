@@ -1,5 +1,5 @@
 /**
- * "Needs sharing" on the Decks page: cards that more decks use than I own copies of.
+ * "Needs sharing" on the Decks page: printings that more decks use than I own copies of.
  */
 let sharedCards = [];
 let sharingRequest = 0;   // a late answer never replaces a newer one
@@ -37,6 +37,7 @@ function renderSharing(error) {
       ${card.image_uri ? `<img src="${escHtml(card.image_uri)}" class="deck-card-thumb" alt="" loading="lazy" />` : '<div class="deck-card-thumb"></div>'}
       <div class="sharing-card">
         <div class="deck-card-row-name">${escHtml(card.name)}</div>
+        <div class="form-hint">${escHtml(sharedPrinting(card))}</div>
         <div class="form-hint">You own ${card.owned}, your decks use ${card.needed}</div>
       </div>
       <ul class="sharing-decks">${card.decks.map((deck, j) => sharingDeck(card, deck, i, j)).join('')}</ul>
@@ -44,8 +45,13 @@ function renderSharing(error) {
   list.querySelectorAll('[data-move]').forEach(btn => btn.addEventListener('click', () => {
     const [i, j] = btn.dataset.move.split(',').map(Number);
     list.querySelectorAll('button').forEach(b => { b.disabled = true; });
-    loadSharing({ name: sharedCards[i].name, deck_id: sharedCards[i].decks[j].id });
+    const { name, scryfall_id, foil, decks } = sharedCards[i];
+    loadSharing({ name, scryfall_id, foil, deck_id: decks[j].id });
   }));
+}
+
+function sharedPrinting(card) {
+  return `${(card.set_code || '').toUpperCase()} ${card.collector_number || ''}${card.foil ? ' ✦ foil' : ''}`.trim();
 }
 
 function sharingDeck(card, deck, i, j) {
@@ -56,7 +62,7 @@ function sharingDeck(card, deck, i, j) {
     missing ? `<span class="badge badge-set">Stand-in${many ? ` ×${missing}` : ''}</span>` : '',
   ].join(' ');
   const move = missing
-    ? `<button class="btn btn-ghost btn-sm" data-move="${i},${j}" aria-label="${escHtml(`Move the real ${card.name} to ${deck.name}`)}">Move real card here</button>`
+    ? `<button class="btn btn-ghost btn-sm" data-move="${i},${j}" aria-label="${escHtml(`Move the real ${card.name} ${sharedPrinting(card)} to ${deck.name}`)}">Move real card here</button>`
     : '';
   return `<li><span class="sharing-deck-name">${escHtml(deck.name)}</span> ${labels} ${move}</li>`;
 }

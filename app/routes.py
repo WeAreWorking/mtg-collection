@@ -649,18 +649,23 @@ def api_deck_order_edit():
 
 @main.route('/api/sharing')
 def api_sharing():
-    """Cards that more decks use than I own copies of, with the decks holding the real ones."""
+    """Printings that more decks use than I own copies of, with the decks holding the real ones."""
     return jsonify(sharing.needs_sharing())
 
 
 @main.route('/api/sharing/home', methods=['POST'])
 def api_sharing_home():
-    """Move a real copy to another deck that uses the card: ``{name, deck_id}``. Returns the new list."""
+    """Move a real copy to another deck that uses the printing. Returns the new list.
+
+    ``{name, scryfall_id, foil, deck_id}``, as in the list.
+    """
     data = request.get_json(silent=True)
     name = _str_field(data, 'name')
     deck_id = data.get('deck_id') if isinstance(data, dict) else None
-    if not name or type(deck_id) is not int or not sharing.move_home(name, deck_id):
-        return jsonify({'error': 'That deck no longer uses this card. Reload the page.'}), 400
+    scryfall_id = _str_field(data, 'scryfall_id')
+    foil = isinstance(data, dict) and data.get('foil') is True
+    if not name or type(deck_id) is not int or not sharing.move_home(name, scryfall_id or '', foil, deck_id):
+        return jsonify({'error': 'That deck no longer uses this printing. Reload the page.'}), 400
     return jsonify(sharing.needs_sharing())
 
 
