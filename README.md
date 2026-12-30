@@ -11,7 +11,7 @@ Background, data model and design decisions: [PROJECT_OVERVIEW.md](PROJECT_OVERV
 | Page | What it does |
 | --- | --- |
 | **Collection** (`/collection`) | Table or grid view of everything you own. Copies with the same name are grouped into one row (total quantity, every printing listed). Search by name, type or rules text; filter by colour identity, rarity, finish, deck, storage location, or **⚡ SORTING Shared** (cards in 2+ decks). Sort by name, price, quantity, mana value, rarity or date added. The card window shows every printing (edit quantity / finish / storage, **＋ Add** a copy of that printing) and prices. Select cards across pages, then **✏️ Edit** them (move to a storage box, change finish), **🗂️ add them to a deck**, or **remove** them, choosing how many copies of each printing to remove. |
-| **Decks** (`/decks`) | Opening a deck shows it without anything that can change it. **✏️ Edit Deck** puts the deck next to a card finder: add cards **from your collection only**, replace one with **⇄**, pick another printing you own from its picture, and change quantity or section. Changes save as you go, and each can be undone for 15 seconds, also from another page. Commander decks only take cards inside the commander's colour identity, and one of each except basic lands and cards that allow more. Size badges check 100 (Commander), 40 (Draft/Sealed) or 60 (others), excluding the sideboard. The finder's **⭐ Recommended** tab lists cards you own that EDHREC suggests for your commander, ranked by how many of that commander's decks run them. The finder's **♥ Favourites** tab lists the cards you marked with a heart, on any page, that fit the deck's colours. **⚡ Needs sharing** lists the printings your decks use more often than you own them, basic lands included, which deck has the real card, and which need a stand-in. |
+| **Decks** (`/decks`) | Opening a deck shows it without anything that can change it. **✏️ Edit Deck** puts the deck next to a card finder: add cards **from your collection only**, replace one with **⇄**, pick another printing you own from its picture, and change quantity or section. Changes save as you go, and each can be undone for 15 seconds, also from another page. Commander decks only take cards inside the commander's colour identity, and one of each except basic lands and cards that allow more. Size badges check 100 (Commander), 40 (Draft/Sealed) or 60 (others), excluding the sideboard. The finder's **Search** tab looks in names and types or in the card text (every word, or a "quoted phrase"), and filters by colour identity. With **Add to: 👑 Commander** it lists only cards that can be a commander. The finder's **⭐ Recommended** tab lists cards you own that EDHREC suggests for your commander, ranked by how many of that commander's decks run them. The finder's **♥ Favourites** tab lists the cards you marked with a heart, on any page, that fit the deck's colours. **⚡ Needs sharing** lists the printings your decks use more often than you own them, basic lands included, which deck has the real card, and which need a stand-in. |
 | **Import** (`/import`) | Paste a card list or load a collection CSV (ManaBox, Moxfield, Delver Lens…) into the collection, or import a deck from an Archidekt URL or exported text (optionally adding its cards to the collection). |
 | **SORTING Builder** (`/sorting`) | Load decks from the database, see which cards are in 2+ decks (the Pool), and get the sleeve-stripe colours for every card: up to 48 deck slots (96 with half-marks), overlap matrix, step-by-step SCRY-Mode, CSV / print / JSON export. |
 
@@ -130,6 +130,7 @@ app/
   models.py     Card, Deck, DeckCard, PrintingHome, CardHome, Favourite, EdhrecCache
   routes.py     pages + JSON API
   deck_edit.py  deck rules, deck view, deck changes and undo
+  card_search.py  card text search, and which cards can be a commander
   sharing.py    cards several decks share, and which deck has the real one
   importer.py   text / Archidekt parsing and import
   scryfall.py   Scryfall client (bulk lookups, retries)
@@ -147,7 +148,7 @@ docs/           TrueNAS install guides
 | `GET` `PUT` `DELETE` | `/api/collection/<id>` | Read, edit or delete one printing row |
 | `POST` | `/api/collection/bulk-delete` | `{items: [{printing_id, quantity?}]}` or `{ids: [...]}` |
 | `POST` | `/api/collection/bulk-edit` | `{ids: [...], storage_location?, foil?}`; identical rows are merged |
-| `GET` | `/api/collection/search` | Owned cards for the deck builder (`q`, `deck_id`, `all=1` to ignore colour identity, `lands_first=1`, `favourites=1`) |
+| `GET` | `/api/collection/search` | Owned cards for the deck builder (`q`, `deck_id`, `all=1` to ignore colour identity, `lands_first=1`, `favourites=1`, `text=1` to search the card text, `colors=G,U` or `C`, `exact=1`, `commander=1`) |
 | `GET` | `/api/collection/storage-locations` | Distinct storage locations |
 | `POST` | `/api/collection/refresh-prices` | Re-fetch all prices from Scryfall |
 | `GET` `POST` | `/api/decks` | List decks / create an empty deck |

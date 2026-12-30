@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-29: Search by card text and colour
+
+### Added
+- **Card text search** in the card finder: switch from **Name/type** to **Card text** to find cards with every word in their text, or an exact "quoted phrase". Each result shows the lines that matched.
+- **Colour filter** in the finder's Search tab: any of the five colours, **Includes** or **Exactly**, or colourless.
+- With **Add to: 👑 Commander**, the search lists only cards that can be a commander, with their colours.
+- A note when a search reaches the 60 cards it can list.
+
 ## 2026-12-29: Needs sharing counts printings
 
 ### Fixed

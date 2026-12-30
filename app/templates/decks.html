@@ -101,8 +101,23 @@
         <button class="btn btn-ghost btn-sm" data-finder-tab="favourites">♥ Favourites</button>
       </div>
       <div id="finder-search-controls" class="finder-controls">
-        <input type="search" id="finder-search" class="filter-input" placeholder="Card name or type…" aria-label="Search your collection" autocomplete="off" />
+        <input type="search" id="finder-search" class="filter-input" aria-label="Search your collection" autocomplete="off" />
+        <span id="finder-search-in" class="finder-toggle" role="group" aria-label="Search in">
+          <button data-search-text="" class="btn btn-ghost btn-sm">Name/type</button>
+          <button data-search-text="1" class="btn btn-ghost btn-sm" title="Finds cards with every word in their text. Put a phrase in &quot;quotes&quot; to match it exactly.">Card text</button>
+        </span>
         <label id="finder-legal-wrap" title="Only show cards within the commander's colour identity"><input type="checkbox" id="finder-legal-only" checked /> Legal only</label>
+      </div>
+      <div id="finder-color-controls" class="finder-controls">
+        <span id="finder-colors" class="finder-toggle" role="group" aria-label="Colour identity">
+          {% for code, colour in [('W', 'White'), ('U', 'Blue'), ('B', 'Black'), ('R', 'Red'), ('G', 'Green'), ('C', 'Colourless')] %}
+          <button data-search-color="{{ code }}" class="btn btn-ghost btn-sm finder-color" title="{{ colour }}" aria-label="{{ colour }}"><img src="{{ url_for('static', filename='mana/' ~ code ~ '.svg') }}" class="mana-symbol" alt="" /></button>
+          {% endfor %}
+        </span>
+        <span id="finder-color-match" class="finder-toggle hidden" role="group" aria-label="Match colours">
+          <button data-search-exact="" class="btn btn-ghost btn-sm" title="All the chosen colours, and maybe others">Includes</button>
+          <button data-search-exact="1" class="btn btn-ghost btn-sm" title="All the chosen colours and no others">Exactly</button>
+        </span>
       </div>
       <div id="finder-rec-controls" class="finder-controls hidden">
         <select id="finder-sort" class="filter-select" aria-label="Sort recommendations">

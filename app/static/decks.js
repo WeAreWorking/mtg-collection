@@ -21,14 +21,22 @@ let lastClick = null;           // for isRepeatClick
 let keyboardClick = false;      // the last click came from the keyboard
 
 let finderTab = 'search';       // 'search' | 'recommended' | 'favourites'
+let searchOptions = newSearchOptions();   // of the Search tab
 let finderRequest = 0;
 let finderCards = null;         // the results on show; null when there are none to use
+let finderLimited = false;      // the search may have found more than it lists
 let finderEmptyHtml = '';       // shown instead of an empty list
 let finderSearchTimer = null;
 let replacing = null;           // the deck row the finder replaces, from targetOf
 let selectedPrinting = {};      // card name -> owned printing chosen in the finder
 
 const phoneLayout = window.matchMedia('(max-width: 899px)');   // as in decks.css
+
+const SEARCH_LIMIT = 60;   // as in /api/collection/search
+
+function newSearchOptions() {
+  return { text: false, colors: [], exact: false };
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function _normalizeIdentity(value) {
@@ -412,6 +420,7 @@ async function openDeck(deckId, opts = {}) {
   document.getElementById('deck-panel').classList.add('hidden');
   document.getElementById('deck-loading').classList.remove('hidden');
   document.getElementById('finder-search').value = '';
+  searchOptions = newSearchOptions();
   document.getElementById('finder-legal-only').checked = true;
   document.getElementById('finder-category').value = '';
   document.getElementById('finder-slot').value = 'mainboard';
@@ -1075,6 +1084,16 @@ function initFinder(onClick) {
     clearTimeout(finderSearchTimer);
     refreshFinder({ reset: true });
   });
+  document.querySelectorAll('[data-search-text], [data-search-color], [data-search-exact]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const { searchText, searchColor, searchExact } = btn.dataset;
+      if (searchText !== undefined) searchOptions.text = !!searchText;
+      if (searchExact !== undefined) searchOptions.exact = !!searchExact;
+      if (searchColor) toggleSearchColor(searchColor);
+      renderFinder();
+      refreshFinder({ reset: true });
+    });
+  });
   ['finder-slot', 'finder-legal-only', 'finder-sort', 'finder-category'].forEach(id => {
     document.getElementById(id).addEventListener('change', () => { renderFinder(); refreshFinder({ reset: true }); });
   });
@@ -1101,6 +1120,18 @@ function initFinder(onClick) {
     renderMessages();
     refreshFinder();
   });
+}
+
+/** Colourless goes with no other colour. */
+function toggleSearchColor(color) {
+  const on = searchOptions.colors.includes(color);
+  const others = searchOptions.colors.filter(c => c !== color && c !== 'C');
+  searchOptions.colors = on ? others : color === 'C' ? ['C'] : [...others, color];
+}
+
+/** The commander search is over, and its colours would hide most cards for the deck. */
+function endCommanderSearch() {
+  searchOptions.colors = [];
 }
 
 function defaultFinderTab() {
@@ -1184,7 +1215,18 @@ function renderFinder() {
     if (btn.dataset.finderTab === 'recommended') btn.classList.toggle('hidden', !isCommanderDeck(currentDeck));
   });
   show('finder-search-controls', finderTab !== 'recommended');
-  show('finder-search', finderTab === 'search');
+  const searching = finderTab === 'search';
+  show('finder-search', searching);
+  show('finder-search-in', searching);
+  show('finder-color-controls', searching);
+  show('finder-color-match', searchOptions.colors.length && searchOptions.colors[0] !== 'C');
+  document.getElementById('finder-search').placeholder = searchOptions.text ? 'Words in the card text…' : 'Card name or type…';
+  const press = (attribute, isOn) => document.querySelectorAll(`[${attribute}]`).forEach(btn => {
+    btn.setAttribute('aria-pressed', String(isOn(btn.getAttribute(attribute))));
+  });
+  press('data-search-text', value => searchOptions.text === !!value);
+  press('data-search-exact', value => searchOptions.exact === !!value);
+  press('data-search-color', value => searchOptions.colors.includes(value));
   show('finder-rec-controls', finderTab === 'recommended');
   show('finder-meta', finderTab === 'recommended');
   show('finder-legal-wrap', isCommanderDeck(currentDeck) && hasCommander(currentDeck) && !choosingCommander());
@@ -1210,6 +1252,7 @@ async function refreshFinder({ reset = false, force = false } = {}) {
     const results = await (tab === 'recommended' ? fetchRecommendations(force) : fetchSearch(tab === 'favourites'));
     if (request !== finderRequest) return;   // a newer request superseded this one
     finderCards = results.cards;
+    finderLimited = !!results.limited;
     finderEmptyHtml = results.emptyHtml;
     if (tab === 'recommended') renderRecommendationInfo(results.data);
   } catch (e) {
@@ -1231,16 +1274,27 @@ async function fetchSearch(favourites = false) {
   const legalOnly = document.getElementById('finder-legal-only').checked && !choosingCommander();
   const params = { q, deck_id: String(currentDeckId) };
   if (!legalOnly) params.all = '1';
+  const commanders = !favourites && choosingCommander() && isCommanderDeck(currentDeck);
+  const { text, colors, exact } = searchOptions;
   if (favourites) params.favourites = '1';
+  else {
+    if (text) params.text = '1';
+    if (colors.length) params.colors = colors.join(',');
+    if (exact) params.exact = '1';
+    if (commanders) params.commander = '1';
+  }
   const cards = await apiFetch(`/api/collection/search?${finderParams(params)}`);
 
   const identity = currentDeck?.commander_color_identity;
   const note = legalOnly && isCommanderDeck(currentDeck) && identity
     ? ` (Showing only ${escHtml(_identityLabel(identity))} legal cards for this commander.)` : '';
   const emptyHtml = (favourites ? 'No favourites to show. Press ♡ on a card to add it here.'
-    : q ? `No collection cards match "${escHtml(q)}".`
+    : commanders ? 'None of your cards that can be a commander match.'
+    : q && !colors.length ? `No collection cards match "${escHtml(q)}".`
+    : q || colors.length ? 'No collection cards match this search.'
     : 'No cards in your collection. Import or add cards first, then build here.') + note;
-  return { cards, emptyHtml };
+  const limited = !favourites && !commanders && cards.length >= SEARCH_LIMIT;
+  return { cards, emptyHtml, limited };
 }
 
 async function fetchRecommendations(force) {
@@ -1280,7 +1334,8 @@ function renderFinderResults() {
   }
   const scrollTop = listEl.scrollTop;
   const focused = document.activeElement?.closest('#finder-results [data-use]')?.dataset.use;
-  replaceHtml(listEl, finderCards.map(renderFinderCard).join(''));
+  replaceHtml(listEl, finderCards.map(renderFinderCard).join('')
+    + (finderLimited ? `<div class="finder-limit">Showing the first ${SEARCH_LIMIT} cards. Add a word or a colour to narrow it down.</div>` : ''));
   listEl.scrollTop = scrollTop;
   if (focused !== undefined && keyboardClick) {
     // The card just added may have left the list or lost its button: carry on from there
@@ -1354,6 +1409,7 @@ function renderFinderCard(r, idx) {
   // Every card in the Favourites tab is one
   const favourite = finderTab === 'favourites' ? '' : favouriteLabel(r.name);
   const facts = [`Owned ×${r.total_owned}`];
+  if (choosingCommander()) facts.unshift(_identitySymbols(r.color_identity));
   if (r.in_deck > 0 && !taken) facts.push(`In deck ×${r.in_deck}`);
   if (r.in_other_decks > 0) facts.push(`<span class="finder-shared" title="Already used in your other decks">⚡ in ${r.in_other_decks} deck${r.in_other_decks > 1 ? 's' : ''}</span>`);
 
@@ -1369,7 +1425,7 @@ function renderFinderCard(r, idx) {
       </button>
       ${favouriteButton(r.name)}
       ${action}
-      <div class="finder-card-more">${favourite}${printingHtml}${r.rank ? renderRecStats(r) : ''}</div>
+      <div class="finder-card-more">${r.matched_text ? `<span class="finder-matched-text">${escHtml(r.matched_text)}</span>` : ''}${favourite}${printingHtml}${r.rank ? renderRecStats(r) : ''}</div>
     </div>`;
 }
 
@@ -1434,6 +1490,7 @@ function useFinderCard(printing, name) {
       delete selectedPrinting[name];
       // By now another card may be picked for replacing
       if (currentDeckId !== edit.deckId || !replacing || !isTarget(replacing, edit.target)) return;
+      if (row.is_commander) endCommanderSearch();
       replacing = null;
       if (phoneLayout.matches) closeFinder();   // back to the deck to see the result
     };
@@ -1452,7 +1509,10 @@ function useFinderCard(printing, name) {
   };
   // The next card is a new choice. One commander is usually enough.
   qtyEl.value = '1';
-  if (slotEl.value === 'commander') slotEl.value = 'mainboard';
+  if (slotEl.value === 'commander') {
+    slotEl.value = 'mainboard';
+    endCommanderSearch();
+  }
   queueEdit({
     cardName: name, onSuccess: () => { delete selectedPrinting[name]; },
     send: () => apiFetch(`/api/decks/${deckId}/cards`, { method: 'POST', body: JSON.stringify(body) }),

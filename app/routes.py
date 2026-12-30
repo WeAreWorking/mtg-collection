@@ -12,6 +12,7 @@ from . import importer
 from . import pricing
 from . import scryfall as scryfall_client
 from . import sharing
+from .card_search import can_be_commander, matched_text, text_terms
 from .deck_edit import (COPIES_SQL, WUBRG, DeckEditError, color_identity_legal, deck_view, first_known,
                         get_commander_identity, is_commander_deck, is_land, owned_allows_many, parse_color_identity,
                         printing_uses, printings_of)
@@ -1014,11 +1015,16 @@ def api_deck_recommendations(deck_id):
 def api_collection_search():
     """Owned cards for the deck builder, one entry per name with its ``printings``.
 
-    ``q`` matches name or type line. With ``deck_id`` an empty ``q`` browses
+    ``q`` matches name or type line. With ``text=1`` it matches the card text
+    instead: every word or "quoted phrase" must be in it, and ``matched_text``
+    holds the lines to show. ``colors`` (e.g. "G,U") returns cards with all
+    those colours in their identity, ``exact=1`` only with no others; "C" means
+    colourless. ``commander=1`` returns cards that can be a commander, if
+    ``deck_id`` is a Commander deck. With ``deck_id`` an empty ``q`` browses
     the collection, and in a Commander deck with a commander set only cards
     within its colour identity are returned (``all=1`` disables this).
     ``favourites=1`` returns only favourites. Returns names in name order, at
-    most 60 unless they are favourites; ``lands_first=1`` puts lands before
+    most 60 unless they are favourites or commanders; ``lands_first=1`` puts lands before
     the rest.
 
     Each entry also has ``allows_many`` (a Commander deck may hold several),
@@ -1030,6 +1036,8 @@ def api_collection_search():
     deck_id = request.args.get('deck_id', '').strip()
     show_all = _flag_arg('all')
     favourites = _flag_arg('favourites')
+    terms = text_terms(q) if _flag_arg('text') else []
+    colors = {c.strip().upper() for c in request.args.get('colors', '').split(',')} & {*WUBRG, 'C'}
     target_deck = None
     if deck_id and deck_id.isdigit():
         target_deck = db.session.get(Deck, int(deck_id))
@@ -1039,6 +1047,7 @@ def api_collection_search():
     if not q and not deck_id:
         return jsonify([])
 
+    commanders_only = target_deck is not None and _flag_arg('commander') and is_commander_deck(target_deck)
     commander_identity = None
     if target_deck is not None and not show_all and is_commander_deck(target_deck):
         commander_identity = get_commander_identity(target_deck)
@@ -1046,9 +1055,20 @@ def api_collection_search():
     query = Card.query
     if favourites:
         query = query.filter(Card.name.in_(db.select(Favourite.name)))
-    if q:
+    if _flag_arg('text'):
+        for term in terms:
+            query = query.filter(Card.oracle_text.icontains(term, autoescape=True))
+    elif q:
         like = f'%{q}%'
         query = query.filter(or_(Card.name.ilike(like), Card.type_line.ilike(like)))
+    if 'C' in colors:
+        query = query.filter(or_(Card.color_identity.is_(None), Card.color_identity == ''))
+    elif colors:
+        for c in WUBRG:
+            if c in colors:
+                query = query.filter(Card.color_identity.contains(c))
+            elif _flag_arg('exact'):
+                query = query.filter(~Card.color_identity.contains(c))
     if commander_identity is not None:
         # Exclude any card whose identity contains a colour outside the commander's
         for c in set(WUBRG) - set(commander_identity):
@@ -1058,7 +1078,9 @@ def api_collection_search():
         # In SQL, so that the row limit doesn't cut off lands late in the alphabet.
         # Spaces around both sides match the word only, like deck_edit.is_land.
         sort.insert(0, db.case(((' ' + Card.type_line + ' ').like('% Land %'), 0), else_=1))
-    cards = query.order_by(*sort).limit(None if favourites else 400).all()
+    cards = query.order_by(*sort).limit(None if favourites or commanders_only else 400).all()
+    if commanders_only:
+        cards = [c for c in cards if can_be_commander(c.type_line, c.oracle_text)]
 
     grouped = {}
     order = []
@@ -1113,8 +1135,9 @@ def api_collection_search():
             'in_other_decks': in_other_decks.get(name, 0),
             'printings_count': len(printings),
             'printings': printings,
+            'matched_text': matched_text(first_known(copies, 'oracle_text'), terms),
         })
-        if len(results) >= 60 and not favourites:
+        if len(results) >= 60 and not (favourites or commanders_only):
             break
 
     return jsonify(results)

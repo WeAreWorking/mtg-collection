@@ -135,11 +135,18 @@ button.deck-card-row-info {
 .finder-controls .filter-select { padding: 0.35rem 0.5rem; font-size: 0.82rem; min-width: 0; }
 .finder-controls label { cursor: pointer; white-space: nowrap; }
 .finder-controls input[type="checkbox"] { accent-color: var(--accent); }
-#finder-search { flex: 1; min-width: 130px; }
+#finder-search { flex: 1 0 100%; min-width: 0; }
 #finder-category { flex: 1; }
 .finder-tabs { display: flex; gap: 0.4rem; }
 .finder-tabs .btn { flex: 1; }
 .finder-tabs .btn.active { border-color: var(--cyan); color: var(--cyan); background: rgba(5, 217, 232, 0.1); }
+.finder-toggle { display: inline-flex; gap: 0.25rem; }
+.finder-toggle .btn { padding: 0.25rem 0.5rem; }
+.finder-toggle .btn[aria-pressed="true"] { border-color: var(--cyan); color: var(--cyan); background: rgba(5, 217, 232, 0.1); }
+.finder-color .mana-symbol { opacity: 0.45; }
+.finder-color[aria-pressed="true"] .mana-symbol { opacity: 1; }
+.finder-matched-text { flex-basis: 100%; font-size: 0.78rem; color: var(--text-muted); white-space: pre-line; overflow-wrap: anywhere; }
+.finder-limit { padding: 0.6rem 0.25rem; font-size: 0.8rem; color: var(--text-muted); }
 .finder-meta { font-size: 0.75rem; color: var(--text-muted); }
 .finder-results {
   flex: 1;
