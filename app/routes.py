@@ -741,6 +741,8 @@ def api_deck_card_add(deck):
     ``collection_card_id`` pins the printing and finish. Cards not in the
     collection are rejected, and Commander decks also check the colour identity
     and allow one copy of most cards. Copies join the row of the same printing.
+    ``fill`` spreads them over several printings: "chosen" starts with the pinned
+    one, "shared" with those other decks use.
     """
     data = _json_body()
     name = _str_field(data, 'name')
@@ -761,7 +763,7 @@ def api_deck_card_add(deck):
     is_cmd = bool(data.get('is_commander', False))
     is_sb = bool(data.get('is_sideboard', False)) and not is_cmd
     qty = _to_int(data.get('quantity'), 1)
-    row, change, created = deck_edit.add_card(deck, card, qty, is_cmd, is_sb, pinned)
+    row, change, created = deck_edit.add_card(deck, card, qty, is_cmd, is_sb, pinned, data.get('fill'))
     return jsonify({**row.to_dict(), 'change': change}), 201 if created else 200
 
 
@@ -814,10 +816,10 @@ def api_deck_card_delete(deck, dc):
 def api_deck_card_swap(deck, dc):
     """Replace copies of a deck card with an owned card, in the same section.
 
-    Body: ``{collection_card_id, count?}`` (count defaults to 1).
+    Body: ``{collection_card_id, count?, fill?}`` (count defaults to 1, ``fill`` as for adding).
     """
     data = _json_body()
-    row, change = deck_edit.swap_card(deck, dc, _collection_row(data), _count_field(data))
+    row, change = deck_edit.swap_card(deck, dc, _collection_row(data), _count_field(data), data.get('fill'))
     return jsonify({**row.to_dict(), 'change': change})
 
 

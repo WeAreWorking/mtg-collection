@@ -1083,6 +1083,10 @@ function initFinder(onClick) {
 
   const results = document.getElementById('finder-results');
   results.addEventListener('click', onFinderClick);
+  // The cards say how several copies are chosen
+  ['finder-qty', 'finder-count'].forEach(id => {
+    document.getElementById(id).addEventListener('input', renderFinderResults);
+  });
 
   // A card whose heart was just removed stays until the list reloads, so a slip is easy to fix
   document.addEventListener('favourite-changed', (e) => {
@@ -1285,6 +1289,17 @@ function finderEdit(cardName) {
   return edits.find(e => !e.drawn && e.deckId === currentDeckId && e.cardName === cardName);
 }
 
+/** The number in the finder's box that is on show: copies to add, or to replace. */
+function finderCopies() {
+  return Number(document.getElementById(replacing ? 'finder-count' : 'finder-qty').value);
+}
+
+/** For several copies: start with the printing I chose, or with those other decks use. The server fills up the rest. */
+function finderFill(name, count) {
+  if (!(count > 1)) return undefined;
+  return selectedPrinting[name] == null ? 'shared' : 'chosen';
+}
+
 /** The deck's row of a finder card that can't be added again, or undefined. */
 function takenRow(r) {
   return isCommanderDeck(currentDeck) && !r.allows_many ? currentDeck.cards.find(c => c.name === r.name) : undefined;
@@ -1310,7 +1325,10 @@ function renderFinderCard(r, idx) {
     : taken ? '<span class="badge badge-qty">In deck</span>'
     : r.printings.every(p => roomHere(p) <= 0) ? '<span class="badge badge-qty" title="This deck has every copy you own">All in deck</span>'
     : `<button class="btn btn-primary btn-sm" data-use="${idx}" aria-label="${escHtml(`${replacing ? 'Swap in' : 'Add'} ${r.name}`)}">${replacing ? 'Swap in' : 'Add'}</button>`;
-  const use = r.in_other_decks > 0 && printing !== row ? printingUse(printing) : '';
+  const fill = !taken && r.printings.length > 1 && (r.allows_many || !isCommanderDeck(currentDeck))
+    && replacing?.name !== r.name && finderFill(r.name, finderCopies());
+  const use = fill ? `Uses several printings if needed: ${fill === 'chosen' ? 'this one first, then those' : 'those'} in your other decks, then free ones`
+    : r.in_other_decks > 0 && printing !== row ? printingUse(printing) : '';
   const printingHtml = (r.printings.length > 1 || printing === row
     ? printingButton(`data-printing="${idx}"`, r.name, label, !!changing)
     : `<span class="deck-card-printing">${escHtml(label)}</span>`)
@@ -1392,7 +1410,8 @@ function useFinderCard(printing, name) {
     if (!available) return;   // on its way out: the row is dimmed
     const count = available > 1 ? readFinderCount(document.getElementById('finder-count').value, available) : 1;
     if (count === null) return;
-    const edit = { target, cardName: name, send: r => rowRequest(r, 'POST', { collection_card_id: printing.id, count }, '/swap') };
+    const fill = finderFill(name, count);
+    const edit = { target, cardName: name, send: r => rowRequest(r, 'POST', { collection_card_id: printing.id, count, fill }, '/swap') };
     edit.onSuccess = () => {
       delete selectedPrinting[name];
       // By now another card may be picked for replacing
@@ -1410,7 +1429,7 @@ function useFinderCard(printing, name) {
   if (quantity === null) return;
   const deckId = currentDeckId;
   const body = {
-    name, collection_card_id: printing.id, quantity,
+    name, collection_card_id: printing.id, quantity, fill: finderFill(name, quantity),
     is_commander: slotEl.value === 'commander', is_sideboard: slotEl.value === 'sideboard',
   };
   // The next card is a new choice. One commander is usually enough.

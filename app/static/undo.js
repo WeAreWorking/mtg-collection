@@ -94,10 +94,13 @@ window.UndoToasts = (() => {
       const card = to.qty > 1 ? `${to.name} ×${to.qty}` : to.name;
       return kind === 'section' ? `${card} → ${sectionName(to)}` : `${card}: ${printingText(from, to)}`;
     }
-    return [...deltas].sort((a, b) => Math.sign(a.qty) - Math.sign(b.qty)).map(d => {
-      const count = Math.abs(d.qty);
-      return `${d.qty < 0 ? '−' : '+'}${count > 1 ? count : ''} ${d.name}`;
-    }).join('  ');
+    // Copies of several printings count as one card
+    const counts = new Map();
+    for (const { name, qty } of [...deltas].sort((a, b) => Math.sign(a.qty) - Math.sign(b.qty))) {
+      const text = `${qty < 0 ? '−' : '+'}\n${name}`;
+      counts.set(text, (counts.get(text) || 0) + Math.abs(qty));
+    }
+    return [...counts].map(([text, count]) => text.replace('\n', () => `${count > 1 ? count : ''} `)).join('  ');
   }
 
   function sectionName(delta) {

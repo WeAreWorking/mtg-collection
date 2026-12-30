@@ -195,7 +195,7 @@ def deck_view(deck):
 
 _TEXT_FIELDS = ('scryfall_id', 'set_code', 'image_uri', 'type_line', 'mana_cost', 'colors', 'color_identity')
 _FLAG_FIELDS = ('foil', 'is_commander', 'is_sideboard')
-_MAX_UNDO_DELTAS = 20
+_MAX_UNDO_DELTAS = 200   # an add can use many printings, see _fill
 _MAX_QTY = 1_000_000   # far above any deck, and small enough for the database
 
 
@@ -346,6 +346,8 @@ def _change(deck, deltas):
     _add_collector_numbers(deltas)
     if len({delta['name'] for delta in deltas}) > 1:
         kind = 'swap'
+    elif len({delta['qty'] > 0 for delta in deltas}) < 2:
+        kind = 'qty'   # also when the copies are of several printings
     elif len({(delta['is_commander'], delta['is_sideboard']) for delta in deltas}) > 1:
         kind = 'section'
     elif len(deltas) > 1:
@@ -402,6 +404,45 @@ def _check_owned(deck, card, added):
     raise DeckEditError(f'You own {owned} of "{card.name}" {printing}{used}. Choose another printing.', 'owned_copies')
 
 
+def _fill(deck, card, qty, fill):
+    """Spread ``qty`` copies over the printings I own: ``[(collection row, copies)]``.
+
+    With ``fill`` "chosen", the printing of ``card`` is used up first. Then come the
+    copies that other decks have, from the printings most of them use, and then the rest.
+    """
+    if fill not in ('chosen', 'shared'):
+        raise DeckEditError('fill must be "chosen" or "shared".', 'fill')
+    owned = Card.query.filter_by(name=card.name).order_by(Card.id).all()
+    rows = {c.id: c for c in owned}
+    printings = printings_of(owned, printing_uses([card.name]))
+    others, room = {}, {}
+    for p in printings:
+        others[p['id']] = [d['quantity'] for d in p['decks'] if d['id'] != deck.id]
+        room[p['id']] = max(0, p['quantity'] - sum(d['quantity'] for d in p['decks'] if d['id'] == deck.id))
+
+    steps = []   # (printing, most copies to take)
+    if fill == 'chosen':
+        chosen = (card.scryfall_id, bool(card.foil))
+        steps += [(p['id'], p['quantity']) for p in printings if (p['scryfall_id'], p['foil']) == chosen]
+    for p in sorted(printings, key=lambda p: -len(others[p['id']])):
+        shared = min(p['quantity'], max(others[p['id']], default=0))
+        steps.append((p['id'], shared - (p['quantity'] - room[p['id']])))
+    steps += [(p['id'], p['quantity']) for p in printings]
+
+    taken, left = {}, qty
+    for printing, most in steps:
+        copies = max(0, min(left, most, room[printing] - taken.get(printing, 0)))
+        if copies:
+            taken[printing] = taken.get(printing, 0) + copies
+            left -= copies
+    if left:
+        total = sum(p['quantity'] for p in printings)
+        held = total - sum(room.values())
+        used = f', and this deck already has {held}' if held else ''
+        raise DeckEditError(f'You own {total} of "{card.name}"{used}.', 'owned_copies')
+    return [(rows[printing], copies) for printing, copies in taken.items()]
+
+
 def check_can_add(deck, card, qty, is_commander, removing=None, removing_qty=0):
     """Raise if the deck's format forbids ``qty`` copies of ``card`` (a collection row).
 
@@ -424,15 +465,21 @@ def _check_count(count, available):
         raise DeckEditError(f'Choose between 1 and {available} copies.', 'count')
 
 
-def add_card(deck, card, qty, is_commander, is_sideboard, pinned):
+def add_card(deck, card, qty, is_commander, is_sideboard, pinned, fill=None):
     """Add copies of an owned card. Returns ``(row, change, created)``.
 
     Unless the printing was ``pinned``, they join the row this card already has in that
     section, or use the first printing with enough copies left if that one has too few.
+    With ``fill`` they can be of several printings, see :func:`_fill`; the row is then the first one.
     """
     _check_quantity(qty)
     qty = max(1, qty)
     check_can_add(deck, card, qty, is_commander)
+    if fill is not None:
+        deltas = [_delta(c, n, is_commander, is_sideboard) for c, n in _fill(deck, card, qty, fill)]
+        created = _find_row(deck, deltas[0]) is None
+        change = _change(deck, deltas)
+        return _find_row(deck, deltas[0]), change, created
     printing = card
     if not pinned:
         printing = (DeckCard.query
@@ -495,8 +542,11 @@ def edit_card(deck, dc, quantity, is_commander, is_sideboard, card=None, count=1
     return _find_row(deck, result), change, merged
 
 
-def swap_card(deck, dc, card, count):
-    """Replace ``count`` copies of a row with an owned card, in the same section."""
+def swap_card(deck, dc, card, count, fill=None):
+    """Replace ``count`` copies of a row with an owned card, in the same section.
+
+    With ``fill`` another card can come in as several printings, see :func:`_fill`.
+    """
     _check_count(count, _copies(dc))
     remove = _delta(dc, -count, dc.is_commander, dc.is_sideboard)
     put = _delta(card, count, dc.is_commander, dc.is_sideboard)
@@ -504,6 +554,10 @@ def swap_card(deck, dc, card, count):
         raise DeckEditError(f'The deck already uses that printing of "{dc.name}".', 'same_printing')
     if card.name != dc.name:   # the same name is a printing change, which adds nothing
         check_can_add(deck, card, count, bool(dc.is_commander), dc, count)
+        if fill is not None:
+            puts = [_delta(c, n, dc.is_commander, dc.is_sideboard) for c, n in _fill(deck, card, count, fill)]
+            change = _change(deck, [remove, *puts])
+            return _find_row(deck, puts[0]), change
     _check_owned(deck, card, count)
     change = _change(deck, [remove, put])
     return _find_row(deck, put), change

@@ -4,6 +4,7 @@
 
 ### Added
 - **Pictures of your printings.** In Edit Deck and the card finder, the printing menu is now a button that opens a window with a picture of every printing you own, the copies you own and the decks that use each one. Click a picture to choose it.
+- **Several copies at once.** Adding or swapping in more than one copy in the card finder fills up from several printings: first those your other decks use, then free ones. If you chose a printing, that one is used up first. One Undo takes them all back.
 - **♥ Favourite label** on favourites in the finder's Search and Recommended tabs.
 
 ### Changed

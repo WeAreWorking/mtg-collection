@@ -152,9 +152,9 @@ docs/           TrueNAS install guides
 | `POST` | `/api/collection/refresh-prices` | Re-fetch all prices from Scryfall |
 | `GET` `POST` | `/api/decks` | List decks / create an empty deck |
 | `GET` `PUT` `DELETE` | `/api/decks/<id>` | Deck with its cards, their owned printings and other decks / rename or change format / delete |
-| `POST` | `/api/decks/<id>/cards` | Add an owned card (`name`, or `collection_card_id` for that printing; `quantity`, `is_commander`, `is_sideboard`) |
+| `POST` | `/api/decks/<id>/cards` | Add an owned card (`name`, or `collection_card_id` for that printing; `quantity`, `is_commander`, `is_sideboard`, `fill` to use several printings) |
 | `PUT` `DELETE` | `/api/decks/<id>/cards/<card_id>` | Change quantity, section or printing (`quantity`, `is_commander`, `is_sideboard`, `collection_card_id`, `count`) / remove from deck |
-| `POST` | `/api/decks/<id>/cards/<card_id>/swap` | Replace `count` copies (default 1) with another owned card: `{collection_card_id, count?}` |
+| `POST` | `/api/decks/<id>/cards/<card_id>/swap` | Replace `count` copies (default 1) with another owned card: `{collection_card_id, count?, fill?}` |
 | `POST` | `/api/decks/<id>/undo` | Undo a change: `{deltas}`, from the `change` that every card edit above returns |
 | `GET` | `/api/decks/<id>/recommendations` | EDHREC suggestions you own (`sort=top\|synergy\|decks\|name`, `category`, `refresh=1`, `lands_first=1`) |
 | `POST` | `/api/import/collection` | `{text, storage?, mode?, preview?}`; `mode` is `add` or `missing` (only copies not owned yet) |
