@@ -629,6 +629,24 @@ def api_favourites_edit():
     return jsonify({'name': name, 'favourite': favourite})
 
 
+@main.route('/api/decks/order')
+def api_deck_order():
+    """Decks in the reuse order, see ``deck_edit.decks_in_order``."""
+    return jsonify([{'id': d.id, 'name': d.name} for d in deck_edit.decks_in_order()])
+
+
+@main.route('/api/decks/order', methods=['PUT'])
+def api_deck_order_edit():
+    """Save the reuse order: ``{ids}`` with every deck once."""
+    try:
+        deck_edit.set_deck_order(_json_body().get('ids'))
+    except DeckEditError as e:
+        db.session.rollback()
+        return jsonify({'error': str(e), 'code': e.code}), e.status
+    db.session.commit()
+    return api_deck_order()
+
+
 @main.route('/api/sharing')
 def api_sharing():
     """Cards that more decks use than I own copies of, with the decks holding the real ones."""

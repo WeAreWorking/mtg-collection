@@ -106,8 +106,28 @@ def is_land(type_line):
 
 # ── Deck view ────────────────────────────────────────────────────────────────
 
+def decks_in_order():
+    """All decks in the reuse order: the first one lends its printings first. Decks without a place go last."""
+    return Deck.query.order_by(Deck.reuse_rank.is_(None), Deck.reuse_rank, Deck.id).all()
+
+
+def set_deck_order(ids):
+    """Save the reuse order. ``ids`` must be every deck once."""
+    decks = {deck.id: deck for deck in Deck.query.all()}
+    if not isinstance(ids, list) or any(type(i) is not int for i in ids):
+        raise DeckEditError('ids must be a list of deck ids.', 'ids')
+    if len(ids) != len(decks) or set(ids) != decks.keys():
+        raise DeckEditError('Your decks have changed. Reload the page and try again.', 'stale', 409)
+    for rank, deck_id in enumerate(ids):
+        decks[deck_id].reuse_rank = rank
+
+
 def printing_uses(names):
-    """Which decks use each printing: ``(scryfall_id, foil)`` → ``[{id, name, quantity}]``, by deck name."""
+    """Which decks use each printing: ``(scryfall_id, foil)`` → ``[{id, name, quantity, order}]``, by deck name.
+
+    ``order`` is the deck's place in the reuse order, from 0.
+    """
+    order = {deck.id: place for place, deck in enumerate(decks_in_order())}
     uses = {}
     rows = (db.session.query(DeckCard.scryfall_id, DeckCard.foil, Deck.id, Deck.name, DeckCard.quantity)
             .join(Deck, Deck.id == DeckCard.deck_id)
@@ -115,7 +135,7 @@ def printing_uses(names):
             .order_by(Deck.name, Deck.id))
     for scryfall_id, foil, deck_id, deck_name, quantity in rows:
         decks = uses.setdefault((scryfall_id, bool(foil)), {})
-        deck = decks.setdefault(deck_id, {'id': deck_id, 'name': deck_name, 'quantity': 0})
+        deck = decks.setdefault(deck_id, {'id': deck_id, 'name': deck_name, 'quantity': 0, 'order': order[deck_id]})
         deck['quantity'] += max(1, quantity or 1)
     return {printing: list(decks.values()) for printing, decks in uses.items()}
 
@@ -408,37 +428,33 @@ def _fill(deck, card, qty, fill):
     """Spread ``qty`` copies over the printings I own: ``[(collection row, copies)]``.
 
     With ``fill`` "chosen", the printing of ``card`` is used up first. Then come the
-    copies that other decks have, from the printings most of them use, and then the rest.
+    copies that other decks have, deck by deck in the reuse order, and then the rest.
     """
     if fill not in ('chosen', 'shared'):
         raise DeckEditError('fill must be "chosen" or "shared".', 'fill')
     owned = Card.query.filter_by(name=card.name).order_by(Card.id).all()
     rows = {c.id: c for c in owned}
     printings = printings_of(owned, printing_uses([card.name]))
-    others, room = {}, {}
-    for p in printings:
-        others[p['id']] = [d['quantity'] for d in p['decks'] if d['id'] != deck.id]
-        room[p['id']] = max(0, p['quantity'] - sum(d['quantity'] for d in p['decks'] if d['id'] == deck.id))
+    held = {p['id']: sum(d['quantity'] for d in p['decks'] if d['id'] == deck.id) for p in printings}
 
-    steps = []   # (printing, most copies to take)
+    steps = []   # (printing, copies this deck may have of it by then)
     if fill == 'chosen':
         chosen = (card.scryfall_id, bool(card.foil))
-        steps += [(p['id'], p['quantity']) for p in printings if (p['scryfall_id'], p['foil']) == chosen]
-    for p in sorted(printings, key=lambda p: -len(others[p['id']])):
-        shared = min(p['quantity'], max(others[p['id']], default=0))
-        steps.append((p['id'], shared - (p['quantity'] - room[p['id']])))
-    steps += [(p['id'], p['quantity']) for p in printings]
+        steps += [(p, p['quantity']) for p in printings if (p['scryfall_id'], p['foil']) == chosen]
+    lent = [(d['order'], p, min(d['quantity'], p['quantity'])) for p in printings for d in p['decks'] if d['id'] != deck.id]
+    steps += [(p, most) for _, p, most in sorted(lent, key=lambda step: step[0])]
+    steps += [(p, p['quantity']) for p in printings]
 
     taken, left = {}, qty
-    for printing, most in steps:
-        copies = max(0, min(left, most, room[printing] - taken.get(printing, 0)))
-        if copies:
-            taken[printing] = taken.get(printing, 0) + copies
+    for p, most in steps:
+        copies = min(left, most - held[p['id']] - taken.get(p['id'], 0))
+        if copies > 0:
+            taken[p['id']] = taken.get(p['id'], 0) + copies
             left -= copies
     if left:
         total = sum(p['quantity'] for p in printings)
-        held = total - sum(room.values())
-        used = f', and this deck already has {held}' if held else ''
+        in_deck = sum(held.values())
+        used = f', and this deck already has {in_deck}' if in_deck else ''
         raise DeckEditError(f'You own {total} of "{card.name}"{used}.', 'owned_copies')
     return [(rows[printing], copies) for printing, copies in taken.items()]
 

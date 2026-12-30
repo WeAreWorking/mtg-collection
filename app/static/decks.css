@@ -292,6 +292,9 @@ body:has(.printing-dialog[open]) { overflow: hidden; }
 }
 .sharing-panel summary { cursor: pointer; font-weight: 700; color: var(--cyan); }
 .sharing-panel > .form-hint { margin: 0.6rem 0; }
+.reuse-list { margin: 0; padding: 0; list-style: none; }
+.reuse-list li { display: flex; align-items: center; gap: 0.4rem; padding: 0.2rem 0; }
+.reuse-name { flex: 0 1 18rem; min-width: 0; overflow-wrap: anywhere; }
 .sharing-error { color: var(--pink); }
 .sharing-row {
   display: flex;

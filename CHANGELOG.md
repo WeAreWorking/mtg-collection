@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-29: Reuse order
+
+### Added
+- **Reuse order** on the Decks page: a list of your decks with ↑ and ↓. Adding, swapping in and the picture window take printings from the first deck, then the next, and free copies last. Until you change it, the oldest deck is first.
+- **Fill N empty slots** in the card finder sets the number to what the deck is missing. The button on a card then says how many it adds.
+
+### Changed
+- The reuse order replaces "the printing most decks use first".
+
 ## 2026-12-29: Choosing printings by picture
 
 ### Added

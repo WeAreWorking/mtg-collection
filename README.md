@@ -136,7 +136,7 @@ app/
   pricing.py    price selection and USD→CAD rate
   edhrec.py     EDHREC commander data + cache
   templates/    Jinja pages
-  static/       app.js (collection, import, shared code), favourites.js, decks.js, printing-picker.js, sharing.js, undo.js, sorting.js, CSS, mana symbols
+  static/       app.js (collection, import, shared code), favourites.js, decks.js, printing-picker.js, reuse-order.js, sharing.js, undo.js, sorting.js, CSS, mana symbols
 data/           collection.db (created on first run)
 docs/           TrueNAS install guides
 ```
@@ -151,6 +151,7 @@ docs/           TrueNAS install guides
 | `GET` | `/api/collection/storage-locations` | Distinct storage locations |
 | `POST` | `/api/collection/refresh-prices` | Re-fetch all prices from Scryfall |
 | `GET` `POST` | `/api/decks` | List decks / create an empty deck |
+| `GET` `PUT` | `/api/decks/order` | The reuse order of the decks / save it: `{ids}` with every deck once |
 | `GET` `PUT` `DELETE` | `/api/decks/<id>` | Deck with its cards, their owned printings and other decks / rename or change format / delete |
 | `POST` | `/api/decks/<id>/cards` | Add an owned card (`name`, or `collection_card_id` for that printing; `quantity`, `is_commander`, `is_sideboard`, `fill` to use several printings) |
 | `PUT` `DELETE` | `/api/decks/<id>/cards/<card_id>` | Change quantity, section or printing (`quantity`, `is_commander`, `is_sideboard`, `collection_card_id`, `count`) / remove from deck |

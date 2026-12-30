@@ -89,6 +89,7 @@ class Deck(db.Model):
     format = db.Column(db.String(50), default='Commander')   # e.g. "Commander", "Modern"
     description = db.Column(db.Text)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    reuse_rank = db.Column(db.Integer)   # place in the reuse order; None goes last, see deck_edit.decks_in_order
 
     cards = db.relationship('DeckCard', back_populates='deck',
                             cascade='all, delete-orphan', lazy='dynamic')

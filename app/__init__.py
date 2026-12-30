@@ -144,6 +144,9 @@ def _migrate_columns():
                     ))
             except Exception:
                 pass
+            decks_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(decks)")).fetchall()}
+            if decks_cols and 'reuse_rank' not in decks_cols:
+                conn.execute(text("ALTER TABLE decks ADD COLUMN reuse_rank INTEGER"))
             conn.commit()
 
             # DeckCard.foil. One transaction: the backfill only runs on the start

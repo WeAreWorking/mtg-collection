@@ -94,15 +94,16 @@ function roomHere(p) {
   return p.quantity - usedHere(p);
 }
 
-/** Copies in other decks that this deck could share, as far as it doesn't have them yet. */
-function reusableHere(p) {
-  const others = p.decks.filter(d => d.id !== currentDeckId).map(d => d.quantity);
-  return Math.min(p.quantity, Math.max(0, ...others)) - usedHere(p);
-}
-
-/** Order for choosing: printings other decks use, then the rest, then those with no copies left for this deck. */
+/**
+ * Order for choosing: printings with copies in other decks that this one could still share,
+ * by the reuse order of those decks. Then the rest, then those with no copies left for this deck.
+ */
+const RANK_FREE = 1e6;
+const RANK_FULL = 1e7;
 function printingRank(p) {
-  return roomHere(p) <= 0 ? 2 : reusableHere(p) > 0 ? 0 : 1;
+  if (roomHere(p) <= 0) return RANK_FULL;
+  const lenders = p.decks.filter(d => d.id !== currentDeckId && d.quantity > usedHere(p));
+  return Math.min(RANK_FREE, ...lenders.map(d => d.order));
 }
 
 /** Why this deck can't get that many more copies, or nothing. */
@@ -132,10 +133,8 @@ function _resolveSelectedPrinting(result) {
     const found = prints.find(p => String(p.id) === String(selectedId));
     if (found) return found;
   }
-  // Reusing one from another deck keeps the others free. The more decks have it, the better.
-  const otherDecks = p => p.decks.filter(d => d.id !== currentDeckId).length;
-  return [...prints].sort((a, b) => printingRank(a) - printingRank(b)
-    || (printingRank(a) === 0 ? otherDecks(b) - otherDecks(a) : 0))[0];
+  // The one the server's _fill() would start with
+  return [...prints].sort((a, b) => printingRank(a) - printingRank(b))[0];
 }
 
 function _fmtPct(x) {
@@ -351,6 +350,7 @@ async function loadDeckList() {
   const count = document.getElementById('deck-count');
   const request = ++deckListRequest;
   loadSharing();
+  loadReuseOrder();
 
   try {
     const decks = await apiFetch('/api/decks');
@@ -408,6 +408,7 @@ async function openDeck(deckId, opts = {}) {
   document.getElementById('decks-page-header').classList.add('hidden');
   document.getElementById('deck-list').classList.add('hidden');
   document.getElementById('sharing-panel').classList.add('hidden');
+  document.getElementById('reuse-panel').classList.add('hidden');
   document.getElementById('deck-panel').classList.add('hidden');
   document.getElementById('deck-loading').classList.remove('hidden');
   document.getElementById('finder-search').value = '';
@@ -1037,6 +1038,7 @@ async function openDeckCardDetails(scryfallId) {
 function initFinder(onClick) {
   onClick('btn-add-card', () => { openFinderSheet(); refreshFinder(); });
   onClick('finder-close', closeFinder);
+  onClick('finder-fill', fillEmptySlots);
   onClick('finder-replacing-cancel', () => setReplacing(null));
   // The click that enters the box selects its number, so that typing replaces it
   const count = document.getElementById('finder-count');
@@ -1164,6 +1166,9 @@ function renderFinder() {
 
   show('finder-replacing', row);
   show('finder-target', !row);
+  const slots = emptySlots();
+  show('finder-fill', !row && slots > 0);
+  document.getElementById('finder-fill').textContent = `Fill ${slots} empty slot${slots === 1 ? '' : 's'}`;
   if (row) {
     document.getElementById('finder-replacing-name').textContent = `Replacing: ${row.name}`;
     const quantity = shownQuantity(row);
@@ -1289,6 +1294,17 @@ function finderEdit(cardName) {
   return edits.find(e => !e.drawn && e.deckId === currentDeckId && e.cardName === cardName);
 }
 
+/** Cards missing from the deck for its format, as far as the quantity box allows. */
+function emptySlots() {
+  return Math.min(99, Math.max(0, (currentDeck.expected_size || 0) - (currentDeck.total_cards || 0)));
+}
+
+/** Set the number to add. The Add button of a card then uses it. */
+function fillEmptySlots() {
+  document.getElementById('finder-qty').value = String(emptySlots());
+  renderFinderResults();
+}
+
 /** The number in the finder's box that is on show: copies to add, or to replace. */
 function finderCopies() {
   return Number(document.getElementById(replacing ? 'finder-count' : 'finder-qty').value);
@@ -1321,13 +1337,15 @@ function renderFinderCard(r, idx) {
   const printing = row ? (row.printings.find(p => p.id === changing?.cardId) || ownedPrinting(row) || row) : _resolveSelectedPrinting(r);
   const label = shortPrintingLabel(printing) + (printing === row ? '' : ` ×${printing.quantity}`);
   const waiting = finderEdit(r.name);
+  const many = finderCopies() > 1 && Number.isInteger(finderCopies()) ? ` ${finderCopies()}` : '';
+  const verb = (replacing ? 'Swap in' : 'Add') + many;
   const action = waiting ? `<button class="btn btn-primary btn-sm is-busy" data-use="${idx}" aria-busy="true">${waiting.target ? 'Swapping…' : 'Adding…'}</button>`
     : taken ? '<span class="badge badge-qty">In deck</span>'
     : r.printings.every(p => roomHere(p) <= 0) ? '<span class="badge badge-qty" title="This deck has every copy you own">All in deck</span>'
-    : `<button class="btn btn-primary btn-sm" data-use="${idx}" aria-label="${escHtml(`${replacing ? 'Swap in' : 'Add'} ${r.name}`)}">${replacing ? 'Swap in' : 'Add'}</button>`;
+    : `<button class="btn btn-primary btn-sm" data-use="${idx}" aria-label="${escHtml(`${verb} ${r.name}`)}">${verb}</button>`;
   const fill = !taken && r.printings.length > 1 && (r.allows_many || !isCommanderDeck(currentDeck))
     && replacing?.name !== r.name && finderFill(r.name, finderCopies());
-  const use = fill ? `Uses several printings if needed: ${fill === 'chosen' ? 'this one first, then those' : 'those'} in your other decks, then free ones`
+  const use = fill ? `Uses several printings if needed: ${fill === 'chosen' ? 'this one first, then those' : 'those'} in your other decks by reuse order, then free ones`
     : r.in_other_decks > 0 && printing !== row ? printingUse(printing) : '';
   const printingHtml = (r.printings.length > 1 || printing === row
     ? printingButton(`data-printing="${idx}"`, r.name, label, !!changing)
